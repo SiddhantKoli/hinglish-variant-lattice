@@ -44,16 +44,45 @@ Failure mode: short forms collide (nhi ~ thi/bhai); weighting matters.
 | graphs | `python3 evaluate.py` | results/graphs.png |
 | unit tests | `python3 -m pytest tests` (or run functions) | tests/test_hinglish.py |
 
-## Rust tokenizer (in this fork)
-`HinglishVariantFilter` in `src/tokenizer/hinglish_variant_filter.rs`
-implements the same lattice as a Tantivy token filter: identity first,
-variants by descending confidence, at most B tokens per term, all at the
-original position/offsets. Tantivy tokens carry no weight, so p(v|w) is
-used for ordering/budget truncation only; weighted max-over-variants
-scoring remains in the Python prototype. Run:
-`cargo test --lib hinglish` and
-`cargo run --example hinglish_variant_search`.
+## Real-data results (COMI-LINGUA, CC-BY-4.0)
+Words now come from a public database: [LingoIITGN/COMI-LINGUA](https://huggingface.co/datasets/LingoIITGN/COMI-LINGUA)
+TN split, licence CC-BY-4.0, pinned revision `0214cb35`. Attribution:
+COMI-LINGUA authors (IIT Gandhinagar Lingo group); raw CSVs are
+downloaded by `data_comi.py`, not redistributed here. Learned variant
+dictionary (4,282 words) + normalization map (2,987) mined from TRAIN
+ONLY -> `results/learned_variants.json`.
+
+Honest labelling: documents are REAL Roman-Hinglish sentences
+(27,093 test+train-distractor docs); queries are CONSTRUCTED from the
+human normalization (up to 3 rarest changed tokens, 400 queries), not
+real user queries. Split: train 22,093 / dev 2,454 / test 5,000.
+
+| system | Recall@5 | 95% CI | MRR | p95 ms | blow-up |
+|---|---|---|---|---|---|
+| plain_bm25 | 0.0325 | 0.0175-0.05 | 0.0228 | 2.029 | 1.0 |
+| learned_normalization | 0.1825 | 0.1475-0.2225 | 0.1339 | 8.181 | 0.968 |
+| phonetic | 0.2425 | 0.2025-0.285 | 0.1732 | 1.944 | 0.993 |
+| fuzzy_ed2_cap8 | 0.105 | 0.0775-0.1375 | 0.0775 | 965.652 | 1.0 |
+| char_ngram3 | 0.2125 | 0.175-0.2525 | 0.1455 | 28.306 | 3.808 |
+| index_lattice_B2 | 0.365 | 0.3175-0.4075 | 0.272 | 5.772 | 1.972 |
+| query_lattice_B2 | 0.255 | 0.2125-0.2975 | 0.1798 | 2.685 | 1.0 |
+| index_lattice_B4 | 0.43 | 0.385-0.4775 | 0.3168 | 10.06 | 3.811 |
+| query_lattice_B4 | 0.365 | 0.3175-0.4125 | 0.2681 | 3.803 | 1.0 |
+| index_lattice_B4_rules_only | 0.165 | 0.1325-0.2 | 0.1159 | 5.336 | 3.456 |
+| index_lattice_B4_learned_only | 0.3025 | 0.26-0.35 | 0.2117 | 10.802 | 2.873 |
+
+Kill criterion NOT triggered on real data: char n-grams (0.2125,
+3.81x blow-up) and fuzzy (0.105, Python scan latency, not Tantivy
+automaton) do not match index lattice B4 (0.43, 3.81x) or query
+lattice B4 (0.365 at 1.0x blow-up). Ablation: rules-only 0.165,
+learned-only 0.3025, both 0.43 — corpus words matter most.
+Failures (lattice miss, fuzzy hit) in results/results_real.json,
+e.g. query "yoga rukna isha" vs doc "esha yog kandra ... rukhna".
+
+Claim ledger (real): `python3 evaluate_real.py` ->
+results/results_real.json + results/graphs_real.png;
+`python3 data_comi.py` -> results/learned_variants.json.
 
 ## Next
-Real hinglishNorm access + train/dev/test split, rules frozen before test,
-large-vocab fuzzy latency scaling.
+Rust tokenizer parity with learned dictionary, real user queries,
+matched-cost tuning of gamma/B on dev, Tantivy fuzzy automaton latency.
