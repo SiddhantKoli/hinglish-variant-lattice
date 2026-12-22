@@ -44,6 +44,16 @@ Failure mode: short forms collide (nhi ~ thi/bhai); weighting matters.
 | graphs | `python3 evaluate.py` | results/graphs.png |
 | unit tests | `python3 -m pytest tests` (or run functions) | tests/test_hinglish.py |
 
+## Rust tokenizer (in this fork)
+`HinglishVariantFilter` in `src/tokenizer/hinglish_variant_filter.rs`
+implements the same lattice as a Tantivy token filter: identity first,
+variants by descending confidence, at most B tokens per term, all at the
+original position/offsets. Tantivy tokens carry no weight, so p(v|w) is
+used for ordering/budget truncation only; weighted max-over-variants
+scoring remains in the Python prototype. Run:
+`cargo test --lib hinglish` and
+`cargo run --example hinglish_variant_search`.
+
 ## Next
 Real hinglishNorm access + train/dev/test split, rules frozen before test,
-Rust tokenizer inside Tantivy fork, large-vocab fuzzy latency scaling.
+large-vocab fuzzy latency scaling.
