@@ -1,0 +1,97 @@
+"""Budget-constrained Hinglish variant-lattice search prototype.
+Built as a research prototype to sit on top of Tantivy (MIT, quickwit-oss).
+Only variant generation / ranking / evaluation here are original work.
+"""
+import math, re
+from collections import Counter, defaultdict
+
+TOKEN_RE = re.compile(r"[a-z0-9]+")
+SHORT_FORMS = {"nhi":"nahi","nahin":"nahi","nai":"nahi","gya":"gaya","kyaa":"kya","h":"hai","tha":"tha","bht":"bahut","accha":"accha","acha":"accha","theek":"thik","thk":"thik"}
+# canonical single-normalization guesses (baseline)
+CANON = {"nahin":"nahi","nhi":"nahi","nai":"nahi","acha":"accha","barish":"baarish","chata":"chhata","gana":"gaana","gya":"gaya","theek":"thik","bht":"bahut"}
+
+def tokenize(text): return TOKEN_RE.findall(text.lower())
+
+def _variants_raw(w):
+    out={}
+    def add(v,p):
+        if v and v!=w: out[v]=max(out.get(v,0),p)
+    if w in SHORT_FORMS: add(SHORT_FORMS[w],0.95)
+    if w in CANON: add(CANON[w],0.9)
+    # vowel length
+    for a,b,p in [("aa","a",.8),("a","aa",.55),("ee","i",.75),("i","ee",.45),("oo","u",.7),("u","oo",.4)]:
+        if a in w: add(w.replace(a,b,1),p)
+    # h insertion/deletion after consonants / chh, bh etc.
+    if "h" in w: add(w.replace("h","",1),.65)
+    for c in "bcdfgjkpst":
+        if w.startswith(c) and not w.startswith(c+"h"): add(c+"h"+w[1:],.5)
+    # doubled letters collapse / expand
+    m=re.search(r"(.)\1",w)
+    if m: add(w[:m.start()]+w[m.start()+1:],.7)
+    else:
+        for i,ch in enumerate(w):
+            if ch in "bcdfglmnprst": add(w[:i]+ch+w[i:],.35); break
+    # z/j, f/ph, v/w, s/sh
+    for a,b,p in [("z","j",.6),("j","z",.45),("ph","f",.7),("f","ph",.5),("v","w",.55),("w","v",.55),("sh","s",.6)]:
+        if a in w: add(w.replace(a,b,1),p)
+    # final vowel drop / n drop (nahin->nahi handled, gaya->gya via short forms reverse)
+    if w.endswith("n") and len(w)>3: add(w[:-1],.6)
+    if w.endswith("a") and len(w)>3: add(w[:-1],.35)
+    return out
+
+def variant_lattice(w, budget=4):
+    """V(w) = {(v,p)} including identity p=1, capped at budget total."""
+    if budget<1: raise ValueError("budget>=1")
+    cand=sorted(_variants_raw(w).items(), key=lambda kv:-kv[1])
+    return [(w,1.0)]+cand[:budget-1]
+
+def normalize_token(w): return CANON.get(w, SHORT_FORMS.get(w,w))
+
+class BM25Index:
+    def __init__(self, docs, mode="plain", budget=4, gamma=1.0):
+        self.docs=docs; self.mode=mode; self.budget=budget; self.gamma=gamma
+        self.doc_tokens=[]; self.df=Counter(); self.postings=defaultdict(dict)
+        total=0
+        for i,doc in enumerate(docs):
+            toks=tokenize(doc)
+            if mode=="normalize": toks=[normalize_token(t) for t in toks]
+            if mode=="variant":
+                expanded=[]
+                for t in toks:
+                    for v,p in variant_lattice(t,budget): expanded.append((v,p))
+                # weighted tf: sum p for term
+                tf=Counter()
+                for v,p in expanded: tf[v]+=p
+                self.doc_tokens.append(toks); total+=len(toks)
+                for v,c in tf.items():
+                    self.df[v]+=1; self.postings[v][i]=c
+                continue
+            self.doc_tokens.append(toks); total+=len(toks)
+            for v,c in Counter(toks).items():
+                self.df[v]+=1; self.postings[v][i]=c
+        self.N=len(docs); self.avgdl=total/max(1,self.N)
+        self.index_terms=sum(len(v) for v in self.postings.values())
+        self.vocab=len(self.postings)
+    def _idf(self,term):
+        df=self.df.get(term,0); return math.log(1+(self.N-df+0.5)/(df+0.5)) if df else 0.0
+    def search(self, query, k=10):
+        scores=Counter(); q=tokenize(query)
+        for w in q:
+            if self.mode=="normalize": terms=[(normalize_token(w),1.0)]
+            elif self.mode=="variant": terms=variant_lattice(w,self.budget)
+            else: terms=[(w,1.0)]
+            # max over variants per doc (lattice semantics), not sum
+            best={}
+            for v,p in terms:
+                idf=self._idf(v)
+                for doc_id,tf in self.postings.get(v,{}).items():
+                    dl=len(self.doc_tokens[doc_id])
+                    s=idf*(tf*2.2)/(tf+1.2*(0.25+0.75*dl/self.avgdl))*(p**self.gamma)
+                    if s>best.get(doc_id,0): best[doc_id]=s
+            for doc_id,s in best.items(): scores[doc_id]+=s
+        return [d for d,_ in scores.most_common(k)]
+
+class QueryVariantIndex(BM25Index):
+    """Plain index, lattice only at query time: blow-up = 1 by construction."""
+    def __init__(self, docs, budget=4, gamma=1.0):
+        super().__init__(docs, "plain", budget, gamma); self.mode="variant"
