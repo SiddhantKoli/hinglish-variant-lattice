@@ -39,26 +39,40 @@ def _variants_raw(w):
     if w.endswith("a") and len(w)>3: add(w[:-1],.35)
     return out
 
-def variant_lattice(w, budget=4):
-    """V(w) = {(v,p)} including identity p=1, capped at budget total."""
+def variant_lattice(w, budget=4, learned=None, source="both"):
+    """V(w) = {(v,p)} including identity p=1, capped at budget total.
+
+    learned: optional {word: [(variant, p), ...]} mined from a public
+    corpus TRAIN split only (see data_comi.py). source: rules|learned|both
+    (ablation switch). Learned probabilities are corpus frequencies, so
+    they compete with rule probabilities for the same budget B.
+    """
     if budget<1: raise ValueError("budget>=1")
-    cand=sorted(_variants_raw(w).items(), key=lambda kv:-kv[1])
+    cand={}
+    if source in ("rules","both"): cand.update(_variants_raw(w))
+    if source in ("learned","both") and learned:
+        for v,p in learned.get(w,[]):
+            if v!=w: cand[v]=max(cand.get(v,0),p)
+    cand=sorted(cand.items(), key=lambda kv:-kv[1])
     return [(w,1.0)]+cand[:budget-1]
 
-def normalize_token(w): return CANON.get(w, SHORT_FORMS.get(w,w))
+def normalize_token(w, learned_map=None):
+    if learned_map and w in learned_map: return learned_map[w]
+    return CANON.get(w, SHORT_FORMS.get(w,w))
 
 class BM25Index:
-    def __init__(self, docs, mode="plain", budget=4, gamma=1.0):
+    def __init__(self, docs, mode="plain", budget=4, gamma=1.0, learned=None, source="both", learned_map=None):
         self.docs=docs; self.mode=mode; self.budget=budget; self.gamma=gamma
+        self.learned=learned; self.source=source; self.learned_map=learned_map
         self.doc_tokens=[]; self.df=Counter(); self.postings=defaultdict(dict)
         total=0
         for i,doc in enumerate(docs):
             toks=tokenize(doc)
-            if mode=="normalize": toks=[normalize_token(t) for t in toks]
+            if mode=="normalize": toks=[normalize_token(t,self.learned_map) for t in toks]
             if mode=="variant":
                 expanded=[]
                 for t in toks:
-                    for v,p in variant_lattice(t,budget): expanded.append((v,p))
+                    for v,p in variant_lattice(t,budget,self.learned,self.source): expanded.append((v,p))
                 # weighted tf: sum p for term
                 tf=Counter()
                 for v,p in expanded: tf[v]+=p
@@ -77,8 +91,8 @@ class BM25Index:
     def search(self, query, k=10):
         scores=Counter(); q=tokenize(query)
         for w in q:
-            if self.mode=="normalize": terms=[(normalize_token(w),1.0)]
-            elif self.mode=="variant": terms=variant_lattice(w,self.budget)
+            if self.mode=="normalize": terms=[(normalize_token(w,self.learned_map),1.0)]
+            elif self.mode=="variant": terms=variant_lattice(w,self.budget,self.learned,self.source)
             else: terms=[(w,1.0)]
             # max over variants per doc (lattice semantics), not sum
             best={}
@@ -93,5 +107,5 @@ class BM25Index:
 
 class QueryVariantIndex(BM25Index):
     """Plain index, lattice only at query time: blow-up = 1 by construction."""
-    def __init__(self, docs, budget=4, gamma=1.0):
-        super().__init__(docs, "plain", budget, gamma); self.mode="variant"
+    def __init__(self, docs, budget=4, gamma=1.0, learned=None, source="both"):
+        super().__init__(docs, "plain", budget, gamma, learned, source); self.mode="variant"

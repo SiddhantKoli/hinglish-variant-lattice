@@ -8,3 +8,12 @@ def test_normalize(): assert normalize_token("acha")=="accha"
 def test_variant_finds_miss():
     docs=["gaana accha hai","thi bhai hai"]
     assert BM25Index(docs,"variant",4).search("gana acha",1)==[0]
+def test_learned_variants():
+    learned={"nhi":[("nahi",0.96)],"nahi":[("nhi",0.9)]}
+    assert ("nahi",0.96) in variant_lattice("nhi",2,learned=learned,source="learned")
+    assert variant_lattice("nhi",2,learned=learned,source="rules")[1][0]=="nahi"
+    assert normalize_token("nhi",{"nhi":"nahi"})=="nahi"
+def test_learned_index_finds():
+    learned={"nhi":[("nahi",0.96)]}
+    docs=["wo nhi aya","wo thi bhai"]
+    assert BM25Index(docs,"variant",2,learned=learned).search("nahi",1)==[0]
