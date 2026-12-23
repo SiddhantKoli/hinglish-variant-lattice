@@ -71,11 +71,12 @@ def main():
                     "queries constructed from human normalization, labelled",
     }
     os.makedirs("results", exist_ok=True)
+    prune = lambda d: {w: v for w, v in d.items() if w in train_vocab}
     json.dump({"source": "COMI-LINGUA TN train (3 annotators) + Aksharantar Hindi train",
-               "learned": merged, "comi_learned": comi_learned,
-               "aksharantar_learned": ak_learned, "learned_map": learned_map},
+               "learned": merged, "comi_learned": prune(comi_learned),
+               "aksharantar_learned": prune(ak_learned), "learned_map": learned_map},
               open("results/learned_strong.json", "w"), ensure_ascii=False,
-              indent=1, sort_keys=True)
+              separators=(",", ":"), sort_keys=True)
     json.dump(stats, open("results/dataset_stats.json", "w"), indent=2, ensure_ascii=False)
     for w in ["nhi", "acha", "barish", "gana", "chahiye", "bahut"]:
         print(w, "->", merged.get(w, [])[:5])
