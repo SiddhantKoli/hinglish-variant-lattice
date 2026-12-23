@@ -117,3 +117,32 @@ def mine_variants_multi(train_rows, min_count=2):
              sum(len(n) for _, n in train_rows), "aligned_change_pairs": pairs_seen,
              "learned_words": len(learned), "normalization_map": len(learned_map)}
     return learned, learned_map, stats
+
+
+AKSHARANTAR_REVISION = "e418c1fc928d9f5393af33268472cf20c1891be8"
+AKSHARANTAR_URL = ("https://huggingface.co/datasets/ai4bharat/Aksharantar/resolve/"
+                   f"{AKSHARANTAR_REVISION}/hin.zip")
+
+
+def download_aksharantar(data_dir="data"):
+    return _download(AKSHARANTAR_URL, os.path.join(data_dir, "hin.zip"))
+
+
+def iter_aksharantar_train(zip_path):
+    """Stream (native_word, roman_word, source) from hin_train.json only.
+
+    Aksharantar Hindi: ~2.9M transliteration pairs. Train split only --
+    valid/test are never read, so no lexicon leakage from held-out data.
+    """
+    import json, zipfile
+    with zipfile.ZipFile(zip_path) as z:
+        with z.open("hin_train.json") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                native = (r.get("native word") or "").strip()
+                roman = (r.get("english word") or "").strip().lower()
+                if native and roman.isalpha() and roman.isascii() and len(roman) >= 3:
+                    yield native, roman, r.get("source") or "unknown"
