@@ -35,6 +35,7 @@ fn main() -> tantivy::Result<()> {
     index_writer.add_document(doc!(body => "woh aaj nahi aaya, gaana accha hai"))?;
     index_writer.add_document(doc!(body => "baarish mein chhata le jana"))?;
     index_writer.add_document(doc!(body => "kal school jana hai"))?;
+    index_writer.add_document(doc!(body => "mujhe chaiye kal subah jaldi uthna"))?;
     index_writer.commit()?;
 
     let reader = index.reader()?;
@@ -67,7 +68,7 @@ fn main() -> tantivy::Result<()> {
         println!("  {}", retrieved_doc.to_json(&schema));
     }
 
-    for q in ["gana acha", "barish chata"] {
+    for q in ["gana acha", "barish chata", "chahiye"] {
         let query = query_parser.parse_query(q)?;
         let top_docs = searcher.search(&query, &TopDocs::with_limit(10).order_by_score())?;
         println!("query {q:?}: {} hit(s)", top_docs.len());
