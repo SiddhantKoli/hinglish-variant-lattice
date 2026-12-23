@@ -76,3 +76,44 @@ def load_mt_roman_hindi(path):
         if s and is_roman(s):
             out.append(s)
     return out
+
+
+def aligned_changes(original, normalized):
+    ot, nt = tokenize(original), tokenize(normalized)
+    if len(ot) != len(nt):
+        return []
+    return [(x, y) for x, y in zip(ot, nt) if x != y and x.isalpha() and y.isalpha()]
+
+
+def mine_variants_multi(train_rows, min_count=2):
+    """Variant dictionary from ALL annotators of TRAIN rows only.
+
+    train_rows: [(original, [norm, ...])]. Each annotator version is an
+    independent human normalization, so a spelling pair seen by 2+
+    annotators is stronger evidence than annotator-1 alone.
+    Returns (learned {w: [(v,p)]}, learned_map {w: canonical}, stats).
+    """
+    fwd = defaultdict(Counter)
+    pairs_seen = 0
+    for orig, norms in train_rows:
+        for norm in norms:
+            for x, y in aligned_changes(orig, norm):
+                fwd[x][y] += 1
+                pairs_seen += 1
+    learned, learned_map = defaultdict(dict), {}
+    for x, counter in fwd.items():
+        total = sum(counter.values())
+        best, best_n = counter.most_common(1)[0]
+        if best_n >= min_count:
+            learned_map[x] = best
+        for y, n in counter.items():
+            if n < min_count:
+                continue
+            p = round(0.5 + 0.5 * n / (total + 1), 4)
+            learned[x][y] = max(learned[x].get(y, 0), p)
+            learned[y][x] = max(learned[y].get(x, 0), p)
+    learned = {w: sorted(v.items(), key=lambda kv: -kv[1]) for w, v in learned.items()}
+    stats = {"train_rows": len(train_rows), "annotator_versions":
+             sum(len(n) for _, n in train_rows), "aligned_change_pairs": pairs_seen,
+             "learned_words": len(learned), "normalization_map": len(learned_map)}
+    return learned, learned_map, stats
