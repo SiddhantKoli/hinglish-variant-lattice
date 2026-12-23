@@ -86,3 +86,40 @@ results/results_real.json + results/graphs_real.png;
 ## Next
 Rust tokenizer parity with learned dictionary, real user queries,
 matched-cost tuning of gamma/B on dev, Tantivy fuzzy automaton latency.
+
+## Strong-dataset results v2 (2026-12-23)
+
+COMI-LINGUA TN 3 annotators + MLI/MT sentences + Aksharantar Hindi
+train lexicon + FineWeb-2 hin_Latn distractors. See DATASET_AUDIT.md,
+DATASET_CARD.md. 59,405 docs, 1,000 constructed queries (labelled,
+not real user queries), dictionaries train-only, gamma=0.5 tuned on dev.
+
+| system | Recall@5 | 95% CI | MRR | p95 ms | blow-up |
+|---|---|---|---|---|---|
+| plain_bm25 | 0.028 | 0.018-0.039 | 0.024 | 3.454 | 1.0 |
+| learned_normalization | 0.086 | 0.07-0.104 | 0.063 | 27.966 | 0.963 |
+| phonetic | 0.21 | 0.185-0.238 | 0.1583 | 4.057 | 0.996 |
+| char_ngram3 | 0.162 | 0.139-0.186 | 0.1228 | 80.897 | 4.216 |
+| fuzzy_ed2_cap8 | 0.085 | 0.068-0.102 | 0.0631 | 35.185 | 1.0 |
+| index_lattice_B2_merged | 0.368 | 0.34-0.399 | 0.2724 | 11.78 | 1.972 |
+| index_lattice_B4_merged | 0.434 | 0.403-0.466 | 0.3251 | 22.028 | 3.869 |
+| index_lattice_B8_merged | 0.449 | 0.42-0.48 | 0.3315 | 66.471 | 6.723 |
+| query_lattice_B4_merged | 0.364 | 0.334-0.394 | 0.2916 | 10.348 | 1.0 |
+| index_lattice_B4_comi_only | 0.346 | 0.316-0.377 | 0.2432 | 27.626 | 3.015 |
+| index_lattice_B4_aksharantar_only | 0.037 | 0.025-0.05 | 0.0292 | 4.501 | 1.202 |
+| index_lattice_B4_rules_only | 0.136 | 0.114-0.159 | 0.0962 | 9.868 | 3.503 |
+
+Scale (+19,829 FineWeb docs, 79,234 total): plain 0.029, char 0.164, index lattice B4 0.471, query lattice B4 0.373.
+
+Kill criterion NOT triggered: best baseline phonetic 0.21 / char 0.162
+vs index lattice B4 0.434, query lattice B4 0.364 at 1.0x blow-up.
+Ablation: COMI-only 0.346, Aksharantar-only 0.037, rules-only 0.136,
+merged+rules 0.434 — corpus words matter most, external lexicon alone
+is weak, combination wins. B8 0.449 at 6.7x blow-up: diminishing returns.
+
+Claim ledger (strong): `python3 build_strong_dataset.py` ->
+results/learned_strong.json + dataset_stats.json;
+`python3 evaluate_strong.py` -> results/results_strong.json;
+`python3 graphs_strong.py` -> results/graphs_strong.png;
+`python3 check_rust_parity.py` -> results/rust_parity.txt;
+`python3 manifest.py` -> results/manifest.json.
