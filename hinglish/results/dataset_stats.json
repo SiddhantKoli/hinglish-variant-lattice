@@ -1,0 +1,46 @@
+{
+  "sources": {
+    "comi_lingua": {
+      "revision": "0214cb358e59e36da60e01d3d59ddd24df897749",
+      "licence": "CC-BY-4.0",
+      "tn_train_rows": 24547,
+      "tn_test_rows": 5000,
+      "train_split": 22093,
+      "dev_split": 2454,
+      "mli_roman_sentences": 7650,
+      "mt_roman_hindi_sentences": 24662,
+      "train_rows": 22093,
+      "annotator_versions": 66279,
+      "aligned_change_pairs": 154021,
+      "learned_words": 14186,
+      "normalization_map": 10580
+    },
+    "aksharantar_hindi": {
+      "revision": "e418c1fc928d9f5393af33268472cf20c1891be8",
+      "licence": "CC-BY manual / CC0 mined",
+      "aksharantar_train_rows": 1298838,
+      "native_word_groups": 1153562,
+      "multi_spelling_groups": 85249,
+      "lexicon_words": 194387,
+      "sources": {
+        "IndicCorp": 956090,
+        "Samanantar": 152778,
+        "Existing": 131639,
+        "Dakshina": 24666,
+        "Wikidata": 24521,
+        "AK-Freq": 9144
+      }
+    },
+    "fineweb2_hin_latn": {
+      "revision": "af9c13333eb981300149d5ca60a8e9d659b276b9",
+      "licence": "ODC-BY",
+      "total_train_docs": 97024,
+      "use": "distractor documents only"
+    }
+  },
+  "merged_lexicon_words_full": 205852,
+  "merged_lexicon_words_pruned_train_vocab": 18616,
+  "comi_aksharantar_word_overlap": 2721,
+  "train_vocab_types": 30678,
+  "protocol": "dictionaries from train splits only; TN test frozen; queries constructed from human normalization, labelled"
+}
