@@ -118,3 +118,91 @@ def run_systems(docs, queries, systems):
     for m in results.values():
         m["blowup"] = round(m["index_postings"] / base, 3)
     return results, pers
+
+
+def main():
+    lex = json.load(open("results/learned_strong.json"))
+    merged, comi = lex["learned"], lex["comi_learned"]
+    akshar, learned_map = lex["aksharantar_learned"], lex["learned_map"]
+    # JSON lists -> tuples for variant_lattice
+    tup = lambda d: {w: [(v, p) for v, p in vs] for w, vs in d.items()}
+    merged, comi, akshar = tup(merged), tup(comi), tup(akshar)
+
+    train_all = load_tn_all_annotators("data/TN_train.csv")
+    test = load_tn_all_annotators("data/TN_test.csv")
+    train, dev = split_train_dev(train_all)
+    train_df = Counter()
+    for orig, _ in train:
+        train_df.update(set(tokenize(orig)))
+
+    # --- dev gamma tuning (query lattice B4, dev docs + train subset) ---
+    dev_docs = [o for o, _ in dev] + [o for o, _ in train[:8000]]
+    dev_queries = build_queries(dev, train_df, max_queries=400)
+    dev_results = {}
+    for gamma in (0.5, 1.0, 2.0):
+        idx = QueryVariantIndex(dev_docs, budget=4, gamma=gamma, learned=merged)
+        dev_results[f"query_lattice_B4_gamma{gamma}"], _ = evaluate(idx, dev_queries)
+        print("dev", gamma, dev_results[f"query_lattice_B4_gamma{gamma}"], flush=True)
+    best_gamma = max((0.5, 1.0, 2.0),
+                     key=lambda g: dev_results[f"query_lattice_B4_gamma{g}"]["recall@5"])
+    print("best gamma on dev:", best_gamma)
+
+    # --- main test: ~59k real docs, 1000 constructed queries ---
+    test_docs = [o for o, _ in test]
+    distractors = ([o for o, _ in train] + load_mli_sentences("data/MLI_train.csv")
+                   + load_mt_roman_hindi("data/MT_train.csv"))
+    docs = test_docs + [d for d in distractors if d not in set(test_docs)]
+    queries = build_queries(test, train_df, max_queries=1000)
+    print(f"main: {len(docs)} docs, {len(queries)} queries", flush=True)
+    systems = {
+        "plain_bm25": lambda d: BM25Index(d, "plain"),
+        "learned_normalization": lambda d: BM25Index(d, "normalize", learned_map=learned_map),
+        "phonetic": lambda d: PhoneticIndex(d),
+        "char_ngram3": lambda d: CharNgramIndex(d, 3),
+        "fuzzy_ed2_cap8": lambda d: DeletionFuzzyIndex(d),
+        "index_lattice_B2_merged": lambda d: BM25Index(d, "variant", budget=2, learned=merged),
+        "index_lattice_B4_merged": lambda d: BM25Index(d, "variant", budget=4, learned=merged),
+        "index_lattice_B8_merged": lambda d: BM25Index(d, "variant", budget=8, learned=merged),
+        "query_lattice_B4_merged": lambda d: QueryVariantIndex(d, budget=4, gamma=best_gamma, learned=merged),
+        "index_lattice_B4_comi_only": lambda d: BM25Index(d, "variant", budget=4, learned=comi, source="learned"),
+        "index_lattice_B4_aksharantar_only": lambda d: BM25Index(d, "variant", budget=4, learned=akshar, source="learned"),
+        "index_lattice_B4_rules_only": lambda d: BM25Index(d, "variant", budget=4, source="rules"),
+    }
+    test_results, pers = run_systems(docs, queries, systems)
+
+    # --- scale: +20k FineWeb Roman-Hindi web docs ---
+    fineweb = load_fineweb_hin_latn(max_docs=20000)
+    scale_docs = docs + [d for d in fineweb if d not in set(test_docs)]
+    print(f"scale: {len(scale_docs)} docs (+{len(fineweb)} FineWeb)", flush=True)
+    scale_systems = {
+        "plain_bm25": systems["plain_bm25"],
+        "char_ngram3": systems["char_ngram3"],
+        "index_lattice_B4_merged": systems["index_lattice_B4_merged"],
+        "query_lattice_B4_merged": systems["query_lattice_B4_merged"],
+    }
+    scale_results, _ = run_systems(scale_docs, queries, scale_systems)
+
+    failures = []
+    for (gold, q), lat_hit, fuz_hit in zip(
+            queries, pers["index_lattice_B4_merged"], pers["fuzzy_ed2_cap8"]):
+        if lat_hit[0] == 0 and fuz_hit[0] == 1 and len(failures) < 8:
+            failures.append({"query": q, "gold_doc": docs[gold][:160],
+                             "note": "lattice B4 miss@5, fuzzy hit@5"})
+    meta = {"dataset": "COMI-LINGUA TN/MLI/MT (CC-BY-4.0) + Aksharantar Hindi "
+                       "train lexicon (CC-BY/CC0) + FineWeb-2 hin_Latn (ODC-BY)",
+            "documents": f"{len(docs)} main / {len(scale_docs)} scale, real sentences/docs",
+            "queries": f"{len(queries)} CONSTRUCTED from annotator-1 normalization; "
+                       "not real user queries",
+            "split": "TN train 22093 / dev 2454 / test 5000 (seed 42); dictionaries train-only",
+            "best_gamma_dev": best_gamma,
+            "B_definition": "variants per term incl identity",
+            "hardware": platform.machine() + " " + platform.python_version(),
+            "fuzzy_note": "deletion-neighbourhood candidates, Python latency"}
+    json.dump({"meta": meta, "dev_gamma": dev_results, "test": test_results,
+               "scale_fineweb20k": scale_results, "failures": failures},
+              open("results/results_strong.json", "w"), indent=2, ensure_ascii=False)
+    print("saved results/results_strong.json")
+
+
+if __name__ == "__main__":
+    main()
