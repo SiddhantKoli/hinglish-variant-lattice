@@ -17,3 +17,24 @@ def test_learned_index_finds():
     learned={"nhi":[("nahi",0.96)]}
     docs=["wo nhi aya","wo thi bhai"]
     assert BM25Index(docs,"variant",2,learned=learned).search("nahi",1)==[0]
+
+
+def test_roman_filter():
+    from data_strong import is_roman
+    assert is_roman("mera dil kal school jany ko bilkul ni kr ra hai")
+    assert not is_roman("आईपीएल 2021 के मुकाबले में आरसीबी ने राजस्थान को हरा दिया")
+    assert not is_roman("short")
+
+
+def test_tn_all_annotators(tmp_path=None):
+    import csv, os, tempfile
+    from data_strong import load_tn_all_annotators
+    path = os.path.join(tempfile.mkdtemp(), "tn.csv")
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["Sentences", "Annotated by: Annotator 1",
+                    "Annotated by: Annotator 2", "Annotated by: Annotator 3"])
+        w.writerow(["nhi aya", "nahi aaya", "nahi aya", ""])
+        w.writerow(["", "x", "y", "z"])
+    rows = load_tn_all_annotators(path)
+    assert rows == [("nhi aya", ["nahi aaya", "nahi aya"])]
