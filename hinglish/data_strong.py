@@ -146,3 +146,40 @@ def iter_aksharantar_train(zip_path):
                 roman = (r.get("english word") or "").strip().lower()
                 if native and roman.isalpha() and roman.isascii() and len(roman) >= 3:
                     yield native, roman, r.get("source") or "unknown"
+
+
+def mine_aksharantar_lexicon(zip_path, max_variants=6, min_group_total=2):
+    """External variant lexicon: Roman spellings grouped by native word.
+
+    If the same Devanagari word is transliterated 'nahi' and 'nahin' in
+    Aksharantar train, those are attested spelling variants of one word.
+    p(v|w) from relative counts within the group, squashed to [0.5, 0.95]
+    so corpus evidence competes fairly with rule probabilities under B.
+    Returns (learned {w: [(v,p)]}, stats).
+    """
+    groups = defaultdict(Counter)
+    sources = Counter()
+    rows = 0
+    for native, roman, source in iter_aksharantar_train(zip_path):
+        groups[native][roman] += 1
+        sources[source] += 1
+        rows += 1
+    learned = defaultdict(dict)
+    multi = 0
+    for counter in groups.values():
+        if len(counter) < 2 or sum(counter.values()) < min_group_total:
+            continue
+        multi += 1
+        top = counter.most_common(max_variants)
+        total = sum(counter.values())
+        for w, cw in top:
+            for v, cv in top:
+                if v != w:
+                    p = round(0.5 + 0.45 * cv / total, 4)
+                    learned[w][v] = max(learned[w].get(v, 0), p)
+    learned = {w: sorted(v.items(), key=lambda kv: -kv[1])[:max_variants]
+               for w, v in learned.items()}
+    stats = {"aksharantar_train_rows": rows, "native_word_groups": len(groups),
+             "multi_spelling_groups": multi, "lexicon_words": len(learned),
+             "sources": dict(sources.most_common())}
+    return learned, stats
