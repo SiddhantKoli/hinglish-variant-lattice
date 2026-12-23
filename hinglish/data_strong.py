@@ -183,3 +183,14 @@ def mine_aksharantar_lexicon(zip_path, max_variants=6, min_group_total=2):
              "multi_spelling_groups": multi, "lexicon_words": len(learned),
              "sources": dict(sources.most_common())}
     return learned, stats
+
+
+def merge_learned(*dicts):
+    """Merge learned variant dicts; per (w,v) keep max p, sort desc."""
+    merged = defaultdict(dict)
+    for d in dicts:
+        for w, variants in d.items():
+            for v, p in variants:
+                if v != w:
+                    merged[w][v] = max(merged[w].get(v, 0), p)
+    return {w: sorted(v.items(), key=lambda kv: -kv[1]) for w, v in merged.items()}
