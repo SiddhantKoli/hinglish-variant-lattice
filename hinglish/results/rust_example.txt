@@ -1,0 +1,8 @@
+query "nhi" (lattice-expanded): 1 hit(s)
+  {"body":["woh aaj nahi aaya, gaana accha hai"]}
+query "gana acha": 1 hit(s)
+  {"body":["woh aaj nahi aaya, gaana accha hai"]}
+query "barish chata": 1 hit(s)
+  {"body":["baarish mein chhata le jana"]}
+query "chahiye": 1 hit(s)
+  {"body":["mujhe chaiye kal subah jaldi uthna"]}
