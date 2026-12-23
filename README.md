@@ -1,3 +1,16 @@
+# Hinglish Variant-Lattice Search
+
+Budget-constrained variant-lattice search for Roman Hinglish, built on
+[Tantivy](https://github.com/quickwit-oss/tantivy) by quickwit-oss
+(MIT licence — see `LICENSE`; all Tantivy code credited to its authors).
+Original work here: the Hinglish variant-lattice tokenizer
+(`src/tokenizer/hinglish_variant_filter.rs`), learned variant dictionary,
+and the evaluation in `hinglish/` (datasets, baselines, claim ledger).
+Not claimed: first Hinglish search / first normalization.
+Fork kept for possible upstream PR: SiddhantKoli/tantivy.
+
+---
+
 [![Docs](https://docs.rs/tantivy/badge.svg)](https://docs.rs/crate/tantivy/)
 [![Build Status](https://github.com/quickwit-oss/tantivy/actions/workflows/test.yml/badge.svg)](https://github.com/quickwit-oss/tantivy/actions/workflows/test.yml)
 [![codecov](https://codecov.io/gh/quickwit-oss/tantivy/branch/main/graph/badge.svg)](https://codecov.io/gh/quickwit-oss/tantivy)
