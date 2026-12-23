@@ -1,3 +1,4 @@
+use super::hinglish_learned_dict::learned_variants;
 use super::{Token, TokenFilter, TokenStream, Tokenizer};
 
 /// Budget-constrained Hinglish variant-lattice token filter.
@@ -112,6 +113,11 @@ pub fn hinglish_variant_lattice(word: &str, budget: usize) -> Vec<(String, f32)>
         if w == *from {
             add(&mut cand, (*to).to_string(), 0.95);
         }
+    }
+    // Learned corpus variants (COMI-LINGUA + Aksharantar, p >= 0.85)
+    // compete with rule variants for the same budget B.
+    for (variant, p) in learned_variants(&w) {
+        add(&mut cand, (*variant).to_string(), *p);
     }
     for (from, to) in CANON {
         if w == *from {
