@@ -38,3 +38,17 @@ def test_tn_all_annotators(tmp_path=None):
         w.writerow(["", "x", "y", "z"])
     rows = load_tn_all_annotators(path)
     assert rows == [("nhi aya", ["nahi aaya", "nahi aya"])]
+
+
+def test_merge_learned():
+    from data_strong import merge_learned
+    m = merge_learned({"nhi": [("nahi", 0.9)]}, {"nhi": [("nahi", 0.7), ("nahin", 0.6)]})
+    assert m["nhi"][0] == ("nahi", 0.9) and ("nahin", 0.6) in m["nhi"]
+
+
+def test_mine_variants_multi():
+    from data_strong import mine_variants_multi
+    rows = [("nhi aya", ["nahi aaya", "nahi aya"]), ("nhi aya", ["nahi aaya"])]
+    learned, learned_map, stats = mine_variants_multi(rows, min_count=2)
+    assert learned_map["nhi"] == "nahi"
+    assert stats["annotator_versions"] == 3
