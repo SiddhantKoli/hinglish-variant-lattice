@@ -32,7 +32,16 @@ def main():
     ak_learned, ak_stats = mine_aksharantar_lexicon(zip_path)
     print("Aksharantar:", ak_stats)
 
-    merged = merge_learned(comi_learned, ak_learned)
+    merged_full = merge_learned(comi_learned, ak_learned)
+    # Prune to words attested in COMI train (originals + normalizations):
+    # external-lexicon entries for unseen words cannot affect retrieval
+    # here and mostly add mined noise. Train-derived vocab, no test use.
+    train_vocab = set()
+    for orig, norms in train:
+        train_vocab.update(tokenize(orig))
+        for n in norms:
+            train_vocab.update(tokenize(n))
+    merged = {w: v for w, v in merged_full.items() if w in train_vocab}
     overlap = len(set(comi_learned) & set(ak_learned))
     print(f"merged words {len(merged)} overlap {overlap}")
 
@@ -54,7 +63,8 @@ def main():
                                   "total_train_docs": 97024,
                                   "use": "distractor documents only"},
         },
-        "merged_lexicon_words": len(merged),
+        "merged_lexicon_words_full": len(merged_full),
+        "merged_lexicon_words_pruned_train_vocab": len(merged),
         "comi_aksharantar_word_overlap": overlap,
         "train_vocab_types": len(vocab),
         "protocol": "dictionaries from train splits only; TN test frozen; "
