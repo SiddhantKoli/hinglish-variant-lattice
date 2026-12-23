@@ -194,3 +194,44 @@ def merge_learned(*dicts):
                 if v != w:
                     merged[w][v] = max(merged[w].get(v, 0), p)
     return {w: sorted(v.items(), key=lambda kv: -kv[1]) for w, v in merged.items()}
+
+
+FINEWEB_REVISION = "af9c13333eb981300149d5ca60a8e9d659b276b9"
+
+
+def load_fineweb_hin_latn(max_docs=20000, max_chars=500, cache="data/fineweb_hin_latn.jsonl"):
+    """Roman-Hindi web docs (FineWeb-2 hin_Latn, ODC-BY) as distractors.
+
+    Streamed via HF datasets-server rows API (97,024 train docs total),
+    cached to data/ (gitignored). Docs truncated to max_chars so length
+    does not dominate BM25 vs sentence-length gold docs. Quality note:
+    raw web text incl. spam/adult pages -- used ONLY as distractor
+    documents, never as queries or variant-mining source.
+    """
+    import json, urllib.parse
+    if os.path.exists(cache):
+        docs = [json.loads(l)["text"] for l in open(cache, encoding="utf-8")]
+        return docs[:max_docs]
+    docs, offset = [], 0
+    while len(docs) < max_docs:
+        q = urllib.parse.urlencode({"dataset": "HuggingFaceFW/fineweb-2",
+                                    "config": "hin_Latn", "split": "train",
+                                    "offset": offset, "length": 100})
+        with urllib.request.urlopen(
+                "https://datasets-server.huggingface.co/rows?" + q, timeout=60) as r:
+            page = json.load(r)
+        if not page["rows"]:
+            break
+        for row in page["rows"]:
+            text = " ".join((row["row"].get("text") or "").split())[:max_chars]
+            if len(text) >= 80 and is_roman(text, min_alpha=40):
+                docs.append(text)
+        offset += 100
+        if offset % 5000 == 0:
+            print(f"fineweb offset {offset} kept {len(docs)}")
+    docs = list(dict.fromkeys(docs))[:max_docs]
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
+    with open(cache, "w", encoding="utf-8") as f:
+        for d in docs:
+            f.write(json.dumps({"text": d}, ensure_ascii=False) + "\n")
+    return docs
