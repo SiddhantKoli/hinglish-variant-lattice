@@ -336,6 +336,26 @@ mod tests {
     }
 
     #[test]
+    fn learned_dictionary_variants_present() {
+        // Corpus-attested: chahiye -> chaiye/chiye (COMI-LINGUA train).
+        let variants: Vec<String> = hinglish_variant_lattice("chahiye", 4)
+            .into_iter().map(|(text, _)| text).collect();
+        assert!(variants.contains(&"chaiye".to_string()), "{variants:?}");
+        assert!(!learned_variants("chahiye").is_empty());
+        assert!(learned_variants("zzzzqqqq").is_empty());
+    }
+
+    #[test]
+    fn learned_dictionary_sorted_for_binary_search() {
+        let words: Vec<&str> = super::super::hinglish_learned_dict::LEARNED_VARIANTS
+            .iter().map(|(w, _)| *w).collect();
+        let mut sorted = words.clone();
+        sorted.sort_unstable();
+        assert_eq!(words, sorted);
+        assert!(words.len() > 6000);
+    }
+
+    #[test]
     fn empty_input_emits_nothing() {
         assert!(tokens("", 4).is_empty());
         assert!(tokens("  ", 4).is_empty());
