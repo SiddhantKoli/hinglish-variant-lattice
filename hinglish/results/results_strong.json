@@ -1,0 +1,323 @@
+{
+  "meta": {
+    "dataset": "COMI-LINGUA TN/MLI/MT (CC-BY-4.0) + Aksharantar Hindi train lexicon (CC-BY/CC0) + FineWeb-2 hin_Latn (ODC-BY)",
+    "documents": "59405 main / 79234 scale, real sentences/docs",
+    "queries": "1000 CONSTRUCTED from annotator-1 normalization; not real user queries",
+    "split": "TN train 22093 / dev 2454 / test 5000 (seed 42); dictionaries train-only",
+    "best_gamma_dev": 0.5,
+    "B_definition": "variants per term incl identity",
+    "hardware": "x86_64 3.12.3",
+    "fuzzy_note": "deletion-neighbourhood candidates, Python latency"
+  },
+  "dev_gamma": {
+    "query_lattice_B4_gamma0.5": {
+      "recall@5": 0.5,
+      "recall@5_ci95": [
+        0.4475,
+        0.55
+      ],
+      "recall@10": 0.565,
+      "mrr": 0.4231,
+      "latency_p50_ms": 0.38,
+      "latency_p95_ms": 1.799,
+      "index_postings": 164654,
+      "vocab": 19777
+    },
+    "query_lattice_B4_gamma1.0": {
+      "recall@5": 0.48,
+      "recall@5_ci95": [
+        0.43,
+        0.5325
+      ],
+      "recall@10": 0.55,
+      "mrr": 0.4101,
+      "latency_p50_ms": 0.466,
+      "latency_p95_ms": 2.552,
+      "index_postings": 164654,
+      "vocab": 19777
+    },
+    "query_lattice_B4_gamma2.0": {
+      "recall@5": 0.4575,
+      "recall@5_ci95": [
+        0.4075,
+        0.51
+      ],
+      "recall@10": 0.5225,
+      "mrr": 0.3648,
+      "latency_p50_ms": 0.379,
+      "latency_p95_ms": 1.772,
+      "index_postings": 164654,
+      "vocab": 19777
+    }
+  },
+  "test": {
+    "plain_bm25": {
+      "recall@5": 0.028,
+      "recall@5_ci95": [
+        0.018,
+        0.039
+      ],
+      "recall@10": 0.032,
+      "mrr": 0.024,
+      "latency_p50_ms": 0.593,
+      "latency_p95_ms": 3.454,
+      "index_postings": 1018765,
+      "vocab": 72652,
+      "blowup": 1.0
+    },
+    "learned_normalization": {
+      "recall@5": 0.086,
+      "recall@5_ci95": [
+        0.07,
+        0.104
+      ],
+      "recall@10": 0.104,
+      "mrr": 0.063,
+      "latency_p50_ms": 1.68,
+      "latency_p95_ms": 27.966,
+      "index_postings": 981343,
+      "vocab": 64236,
+      "blowup": 0.963
+    },
+    "phonetic": {
+      "recall@5": 0.21,
+      "recall@5_ci95": [
+        0.185,
+        0.238
+      ],
+      "recall@10": 0.24,
+      "mrr": 0.1583,
+      "latency_p50_ms": 1.028,
+      "latency_p95_ms": 4.057,
+      "index_postings": 1014479,
+      "vocab": 57775,
+      "blowup": 0.996
+    },
+    "char_ngram3": {
+      "recall@5": 0.162,
+      "recall@5_ci95": [
+        0.139,
+        0.186
+      ],
+      "recall@10": 0.205,
+      "mrr": 0.1228,
+      "latency_p50_ms": 48.012,
+      "latency_p95_ms": 80.897,
+      "index_postings": 4295372,
+      "vocab": 16111,
+      "blowup": 4.216
+    },
+    "fuzzy_ed2_cap8": {
+      "recall@5": 0.085,
+      "recall@5_ci95": [
+        0.068,
+        0.102
+      ],
+      "recall@10": 0.11,
+      "mrr": 0.0631,
+      "latency_p50_ms": 17.316,
+      "latency_p95_ms": 35.185,
+      "index_postings": 1018765,
+      "vocab": 72652,
+      "blowup": 1.0
+    },
+    "index_lattice_B2_merged": {
+      "recall@5": 0.368,
+      "recall@5_ci95": [
+        0.34,
+        0.399
+      ],
+      "recall@10": 0.44,
+      "mrr": 0.2724,
+      "latency_p50_ms": 2.287,
+      "latency_p95_ms": 11.78,
+      "index_postings": 2008885,
+      "vocab": 120606,
+      "blowup": 1.972
+    },
+    "index_lattice_B4_merged": {
+      "recall@5": 0.434,
+      "recall@5_ci95": [
+        0.403,
+        0.466
+      ],
+      "recall@10": 0.522,
+      "mrr": 0.3251,
+      "latency_p50_ms": 3.776,
+      "latency_p95_ms": 22.028,
+      "index_postings": 3941613,
+      "vocab": 235774,
+      "blowup": 3.869
+    },
+    "index_lattice_B8_merged": {
+      "recall@5": 0.449,
+      "recall@5_ci95": [
+        0.42,
+        0.48
+      ],
+      "recall@10": 0.53,
+      "mrr": 0.3315,
+      "latency_p50_ms": 11.615,
+      "latency_p95_ms": 66.471,
+      "index_postings": 6849112,
+      "vocab": 313662,
+      "blowup": 6.723
+    },
+    "query_lattice_B4_merged": {
+      "recall@5": 0.364,
+      "recall@5_ci95": [
+        0.334,
+        0.394
+      ],
+      "recall@10": 0.423,
+      "mrr": 0.2916,
+      "latency_p50_ms": 1.507,
+      "latency_p95_ms": 10.348,
+      "index_postings": 1018765,
+      "vocab": 72652,
+      "blowup": 1.0
+    },
+    "index_lattice_B4_comi_only": {
+      "recall@5": 0.346,
+      "recall@5_ci95": [
+        0.316,
+        0.377
+      ],
+      "recall@10": 0.418,
+      "mrr": 0.2432,
+      "latency_p50_ms": 4.064,
+      "latency_p95_ms": 27.626,
+      "index_postings": 3072053,
+      "vocab": 73229,
+      "blowup": 3.015
+    },
+    "index_lattice_B4_aksharantar_only": {
+      "recall@5": 0.037,
+      "recall@5_ci95": [
+        0.025,
+        0.05
+      ],
+      "recall@10": 0.043,
+      "mrr": 0.0292,
+      "latency_p50_ms": 0.785,
+      "latency_p95_ms": 4.501,
+      "index_postings": 1224931,
+      "vocab": 81675,
+      "blowup": 1.202
+    },
+    "index_lattice_B4_rules_only": {
+      "recall@5": 0.136,
+      "recall@5_ci95": [
+        0.114,
+        0.159
+      ],
+      "recall@10": 0.167,
+      "mrr": 0.0962,
+      "latency_p50_ms": 2.15,
+      "latency_p95_ms": 9.868,
+      "index_postings": 3568932,
+      "vocab": 248050,
+      "blowup": 3.503
+    }
+  },
+  "scale_fineweb20k": {
+    "plain_bm25": {
+      "recall@5": 0.029,
+      "recall@5_ci95": [
+        0.019,
+        0.04
+      ],
+      "recall@10": 0.033,
+      "mrr": 0.0239,
+      "latency_p50_ms": 1.415,
+      "latency_p95_ms": 7.939,
+      "index_postings": 2308121,
+      "vocab": 129939,
+      "blowup": 1.0
+    },
+    "char_ngram3": {
+      "recall@5": 0.164,
+      "recall@5_ci95": [
+        0.142,
+        0.187
+      ],
+      "recall@10": 0.197,
+      "mrr": 0.1161,
+      "latency_p50_ms": 88.395,
+      "latency_p95_ms": 153.121,
+      "index_postings": 8771908,
+      "vocab": 18314,
+      "blowup": 3.8
+    },
+    "index_lattice_B4_merged": {
+      "recall@5": 0.471,
+      "recall@5_ci95": [
+        0.442,
+        0.5
+      ],
+      "recall@10": 0.537,
+      "mrr": 0.3622,
+      "latency_p50_ms": 10.536,
+      "latency_p95_ms": 51.596,
+      "index_postings": 8871165,
+      "vocab": 429366,
+      "blowup": 3.843
+    },
+    "query_lattice_B4_merged": {
+      "recall@5": 0.373,
+      "recall@5_ci95": [
+        0.343,
+        0.403
+      ],
+      "recall@10": 0.438,
+      "mrr": 0.302,
+      "latency_p50_ms": 3.653,
+      "latency_p95_ms": 21.14,
+      "index_postings": 2308121,
+      "vocab": 129939,
+      "blowup": 1.0
+    }
+  },
+  "failures": [
+    {
+      "query": "jaagruk eski maang",
+      "gold_doc": "Sab samvab hai janta jagkruk ho aoor neta sarkar sai easki mang kerea julus niklea sava ho etc",
+      "note": "lattice B4 miss@5, fuzzy hit@5"
+    },
+    {
+      "query": "yoga rukna isha",
+      "gold_doc": "esha yog kandra m kaise aa sakte h or esha m kitne din rukhna padega... or kya vaha rhne ka aayojan hoga kya plzzz tell me",
+      "note": "lattice B4 miss@5, fuzzy hit@5"
+    },
+    {
+      "query": "kheenchna todna rajneeti",
+      "gold_doc": "Ek ke Dil ko Kodna ,Ek Sikh Bhai ke Dil ko Bhashan De Kar Khichna Kya Dirty Rajneti h Sir ji... Equal Kab honge Really or Bhashan",
+      "note": "lattice B4 miss@5, fuzzy hit@5"
+    },
+    {
+      "query": "dein broker transfer",
+      "gold_doc": "trading accounts se brocker kisi aur bank me pesa tranfer kar de to kya hame karna chahiye",
+      "note": "lattice B4 miss@5, fuzzy hit@5"
+    },
+    {
+      "query": "satyanaash piyunga daaru",
+      "gold_doc": "Mai daru nahi peeta....leking jo din jio ka satyanas hoga ees din daru piyuga...mask bhai bhej do",
+      "note": "lattice B4 miss@5, fuzzy hit@5"
+    },
+    {
+      "query": "kaamyabi khushiyan dein",
+      "gold_doc": "Jo knowledge aap free me dete Ho WO knowledge koi paise dekar bhi nahi de sakta...Allah Aapko Aur Khushiya De ..Aur Badi kaamyaabi se Nawaze",
+      "note": "lattice B4 miss@5, fuzzy hit@5"
+    },
+    {
+      "query": "bhagwa lehraya chahta",
+      "gold_doc": "Sabse bada gunda vah hai Jo chaha tha Hara jhanda nikaalne ke liye aur bhagava jhanda lahraya tha uske liye ISI vajah se danga bhadka hua hai",
+      "note": "lattice B4 miss@5, fuzzy hit@5"
+    },
+    {
+      "query": "humko chahiye",
+      "gold_doc": "Theek hai, aarakshan nahi chahiye humko, lekin samaj mein saman adhikar hona chahiye. Aapke ghar mein hamara shaadi‑vivah hona chahiye, humein koi chhoti jaati ",
+      "note": "lattice B4 miss@5, fuzzy hit@5"
+    }
+  ]
+}

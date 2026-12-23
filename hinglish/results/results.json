@@ -1,0 +1,192 @@
+{
+  "meta": {
+    "data": "synthetic templated, seed 42, 200 docs/queries",
+    "hardware": "x86_64 3.12.3",
+    "B_definition": "variants per term incl identity; query expansion <= B*terms; index postings ~B x",
+    "hinglishNorm": "CC BY-NC-SA 4.0 per paper; not used - no direct download found; not a search benchmark"
+  },
+  "results": {
+    "plain_bm25": {
+      "recall@5": 0.145,
+      "recall@5_ci95": [
+        0.1,
+        0.195
+      ],
+      "recall@10": 0.245,
+      "mrr": 0.0935,
+      "latency_p50_ms": 0.0426,
+      "latency_p95_ms": 0.0811,
+      "index_postings": 1200,
+      "vocab": 41,
+      "blowup": 1.0
+    },
+    "index_normalization": {
+      "recall@5": 0.585,
+      "recall@5_ci95": [
+        0.52,
+        0.65
+      ],
+      "recall@10": 0.705,
+      "mrr": 0.3522,
+      "latency_p50_ms": 0.0528,
+      "latency_p95_ms": 0.2404,
+      "index_postings": 1200,
+      "vocab": 41,
+      "blowup": 1.0
+    },
+    "phonetic": {
+      "recall@5": 0.595,
+      "recall@5_ci95": [
+        0.525,
+        0.66
+      ],
+      "recall@10": 0.715,
+      "mrr": 0.3594,
+      "latency_p50_ms": 0.0487,
+      "latency_p95_ms": 0.0919,
+      "index_postings": 1200,
+      "vocab": 41,
+      "blowup": 1.0
+    },
+    "fuzzy_ed2_cap8": {
+      "recall@5": 0.89,
+      "recall@5_ci95": [
+        0.845,
+        0.935
+      ],
+      "recall@10": 1.0,
+      "mrr": 0.5111,
+      "latency_p50_ms": 0.8093,
+      "latency_p95_ms": 1.0401,
+      "index_postings": 1200,
+      "vocab": 41,
+      "blowup": 1.0
+    },
+    "char_ngram3": {
+      "recall@5": 0.825,
+      "recall@5_ci95": [
+        0.77,
+        0.875
+      ],
+      "recall@10": 0.92,
+      "mrr": 0.4734,
+      "latency_p50_ms": 0.1401,
+      "latency_p95_ms": 0.2336,
+      "index_postings": 5401,
+      "vocab": 157,
+      "blowup": 4.501
+    },
+    "index_lattice_B1": {
+      "recall@5": 0.145,
+      "recall@5_ci95": [
+        0.1,
+        0.195
+      ],
+      "recall@10": 0.245,
+      "mrr": 0.0935,
+      "latency_p50_ms": 0.0371,
+      "latency_p95_ms": 0.0554,
+      "index_postings": 1200,
+      "vocab": 41,
+      "blowup": 1.0
+    },
+    "query_lattice_B1": {
+      "recall@5": 0.145,
+      "recall@5_ci95": [
+        0.1,
+        0.195
+      ],
+      "recall@10": 0.245,
+      "mrr": 0.0935,
+      "latency_p50_ms": 0.0376,
+      "latency_p95_ms": 0.0596,
+      "index_postings": 1200,
+      "vocab": 41,
+      "blowup": 1.0
+    },
+    "index_lattice_B2": {
+      "recall@5": 0.845,
+      "recall@5_ci95": [
+        0.795,
+        0.89
+      ],
+      "recall@10": 0.94,
+      "mrr": 0.5072,
+      "latency_p50_ms": 0.0715,
+      "latency_p95_ms": 0.0872,
+      "index_postings": 2400,
+      "vocab": 82,
+      "blowup": 2.0
+    },
+    "query_lattice_B2": {
+      "recall@5": 0.785,
+      "recall@5_ci95": [
+        0.73,
+        0.84
+      ],
+      "recall@10": 0.885,
+      "mrr": 0.4645,
+      "latency_p50_ms": 0.0622,
+      "latency_p95_ms": 0.0769,
+      "index_postings": 1200,
+      "vocab": 41,
+      "blowup": 1.0
+    },
+    "index_lattice_B4": {
+      "recall@5": 0.845,
+      "recall@5_ci95": [
+        0.795,
+        0.89
+      ],
+      "recall@10": 0.94,
+      "mrr": 0.5072,
+      "latency_p50_ms": 0.0852,
+      "latency_p95_ms": 0.1133,
+      "index_postings": 4651,
+      "vocab": 159,
+      "blowup": 3.876
+    },
+    "query_lattice_B4": {
+      "recall@5": 0.785,
+      "recall@5_ci95": [
+        0.73,
+        0.84
+      ],
+      "recall@10": 0.885,
+      "mrr": 0.4645,
+      "latency_p50_ms": 0.0638,
+      "latency_p95_ms": 0.086,
+      "index_postings": 1200,
+      "vocab": 41,
+      "blowup": 1.0
+    },
+    "index_lattice_B8": {
+      "recall@5": 0.845,
+      "recall@5_ci95": [
+        0.795,
+        0.89
+      ],
+      "recall@10": 0.94,
+      "mrr": 0.5072,
+      "latency_p50_ms": 0.0849,
+      "latency_p95_ms": 0.1214,
+      "index_postings": 5567,
+      "vocab": 194,
+      "blowup": 4.639
+    },
+    "query_lattice_B8": {
+      "recall@5": 0.785,
+      "recall@5_ci95": [
+        0.73,
+        0.84
+      ],
+      "recall@10": 0.885,
+      "mrr": 0.4645,
+      "latency_p50_ms": 0.0639,
+      "latency_p95_ms": 0.08,
+      "index_postings": 1200,
+      "vocab": 41,
+      "blowup": 1.0
+    }
+  }
+}

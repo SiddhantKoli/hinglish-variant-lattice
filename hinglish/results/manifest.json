@@ -1,0 +1,28 @@
+{
+  "datasets": {
+    "comi_lingua": "0214cb358e59e36da60e01d3d59ddd24df897749",
+    "aksharantar": "e418c1fc928d9f5393af33268472cf20c1891be8",
+    "fineweb2_hin_latn": "af9c13333eb981300149d5ca60a8e9d659b276b9"
+  },
+  "seeds": {
+    "split": 42,
+    "queries": 42,
+    "bootstrap": 7
+  },
+  "hardware": "x86_64 3.12.3",
+  "files": {
+    "results/learned_strong.json": "3c88c55dea2e1ed2cf6f61da4c05d3f7f619c57002e59b1e32ee2c4c83460222",
+    "results/dataset_stats.json": "5be5a2975726b1baa35a0d3a500dd3be044a96f7c758395d62de4e7876121cf9",
+    "results/results_strong.json": "03fcaad320d0e911ebfa9e2bf571aadd5564e2d2632114cfa56bd7022ee40fa9",
+    "results/graphs_strong.png": "6a525c595e1f0a8351249ea984465b7870f5774fea348589edc12ddf210a5465",
+    "../src/tokenizer/hinglish_learned_dict.rs": "edf0230ba0440042d4e4d15eb03e9f85567c1423c89f6b36b5de2a727e6d3a1f"
+  },
+  "commands": [
+    "python3 build_strong_dataset.py",
+    "python3 evaluate_strong.py",
+    "python3 graphs_strong.py",
+    "python3 gen_rust_dict.py",
+    "python3 check_rust_parity.py",
+    "cargo test --lib hinglish"
+  ]
+}
