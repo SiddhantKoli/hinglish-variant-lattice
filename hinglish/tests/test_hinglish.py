@@ -105,3 +105,13 @@ def test_explain_demo_plain_mode_misses_respelling():
     assert build_index(docs, "plain", 4, 1.0).search("barish chata", 1) == []
     assert build_index(docs, "variant", 4, 1.0).search("barish chata", 1) == [0]
     assert build_index(docs, "query", 4, 1.0).search("barish chata", 1) == [0]
+
+
+def test_explain_demo_rejects_zero_budget():
+    from explain_demo import build_parser
+    try:
+        build_parser().parse_args(["--budget", "0"])
+    except SystemExit as error:
+        assert error.code == 2
+    else:
+        raise AssertionError("zero budget should be rejected")
