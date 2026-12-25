@@ -202,16 +202,23 @@ class BM25Index:
         and short-token collisions are visible at a glance.
         """
         if k<1: return []
-        return [
-            {
+        query_terms=list(dict.fromkeys(tokenize(query)))
+        results=[]
+        for rank,(doc_id,score,matches) in enumerate(self._ranked(query)[:k],1):
+            matched_terms={m["query_term"] for m in matches}
+            results.append({
+                "rank": rank,
                 "doc_id": doc_id,
                 "document": self.docs[doc_id],
                 "highlighted_document": self._highlight(doc_id,matches),
                 "score": score,
+                "coverage": (len(matched_terms)/len(query_terms)
+                             if query_terms else 0.0),
+                "unmatched_terms": [t for t in query_terms
+                                    if t not in matched_terms],
                 "matches": matches,
-            }
-            for doc_id,score,matches in self._ranked(query)[:k]
-        ]
+            })
+        return results
 
 class QueryVariantIndex(BM25Index):
     """Plain index, lattice only at query time: blow-up = 1 by construction."""
