@@ -47,7 +47,14 @@ def format_results(query, results):
     return "\n".join(lines)
 
 
-def main():
+def positive_int(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--query", default="gana acha hai")
     parser.add_argument(
@@ -59,14 +66,18 @@ def main():
         default="variant",
         help="variant=index lattice, query=query-time lattice only",
     )
-    parser.add_argument("--budget", type=int, default=4,
+    parser.add_argument("--budget", type=positive_int, default=4,
                         help="variants per term including identity")
     parser.add_argument("--gamma", type=float, default=1.0,
                         help="exponent on variant probability")
-    parser.add_argument("--k", type=int, default=5)
+    parser.add_argument("--k", type=positive_int, default=5)
     parser.add_argument("--json", action="store_true",
                         help="print raw JSON instead of the readable trace")
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
 
     docs = args.docs or SAMPLE_DOCS
     index = build_index(docs, args.mode, args.budget, args.gamma)
