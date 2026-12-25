@@ -88,12 +88,17 @@ class BM25Index:
         self.vocab=len(self.postings)
     def _idf(self,term):
         df=self.df.get(term,0); return math.log(1+(self.N-df+0.5)/(df+0.5)) if df else 0.0
+    def _query_terms(self, word):
+        """Terms searched for one query word, with variant probabilities."""
+        if self.mode=="normalize":
+            return [(normalize_token(word,self.learned_map),1.0)]
+        if self.mode=="variant":
+            return variant_lattice(word,self.budget,self.learned,self.source)
+        return [(word,1.0)]
     def search(self, query, k=10):
         scores=Counter(); q=tokenize(query)
         for w in q:
-            if self.mode=="normalize": terms=[(normalize_token(w,self.learned_map),1.0)]
-            elif self.mode=="variant": terms=variant_lattice(w,self.budget,self.learned,self.source)
-            else: terms=[(w,1.0)]
+            terms=self._query_terms(w)
             # max over variants per doc (lattice semantics), not sum
             best={}
             for v,p in terms:
