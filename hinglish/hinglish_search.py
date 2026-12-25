@@ -130,18 +130,20 @@ class BM25Index:
             for doc_id,match in best.items():
                 by_doc[doc_id].append(match)
         return by_doc
+    def _ranked(self, query):
+        """(doc_id, score, matches) sorted by score, then doc_id.
+
+        The doc_id tie-break keeps equal scores deterministic across
+        runs and Python versions, which the evaluation tables rely on.
+        """
+        ranked=[]
+        for doc_id,matches in self._contributions(query).items():
+            ranked.append((doc_id,sum(m["score"] for m in matches),matches))
+        ranked.sort(key=lambda item:(-item[1],item[0]))
+        return ranked
     def search(self, query, k=10):
-        scores=Counter(); q=tokenize(query)
-        for w in q:
-            terms=self._query_terms(w)
-            # max over variants per doc (lattice semantics), not sum
-            best={}
-            for v,p in terms:
-                for doc_id,tf in self.postings.get(v,{}).items():
-                    s,_idf=self._term_score(v,doc_id,tf,p)
-                    if s>best.get(doc_id,0): best[doc_id]=s
-            for doc_id,s in best.items(): scores[doc_id]+=s
-        return [d for d,_ in scores.most_common(k)]
+        if k<1: return []
+        return [doc_id for doc_id,_score,_matches in self._ranked(query)[:k]]
 
 class QueryVariantIndex(BM25Index):
     """Plain index, lattice only at query time: blow-up = 1 by construction."""
