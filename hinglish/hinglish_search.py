@@ -95,6 +95,13 @@ class BM25Index:
         if self.mode=="variant":
             return variant_lattice(word,self.budget,self.learned,self.source)
         return [(word,1.0)]
+    def _term_score(self, term, doc_id, tf, probability):
+        """BM25 contribution of one matched variant in one document."""
+        idf=self._idf(term)
+        dl=len(self.doc_tokens[doc_id])
+        length_norm=1.2*(0.25+0.75*dl/self.avgdl) if self.avgdl else 1.2
+        score=idf*(tf*2.2)/(tf+length_norm)*(probability**self.gamma)
+        return score, idf
     def search(self, query, k=10):
         scores=Counter(); q=tokenize(query)
         for w in q:
@@ -102,10 +109,8 @@ class BM25Index:
             # max over variants per doc (lattice semantics), not sum
             best={}
             for v,p in terms:
-                idf=self._idf(v)
                 for doc_id,tf in self.postings.get(v,{}).items():
-                    dl=len(self.doc_tokens[doc_id])
-                    s=idf*(tf*2.2)/(tf+1.2*(0.25+0.75*dl/self.avgdl))*(p**self.gamma)
+                    s,_idf=self._term_score(v,doc_id,tf,p)
                     if s>best.get(doc_id,0): best[doc_id]=s
             for doc_id,s in best.items(): scores[doc_id]+=s
         return [d for d,_ in scores.most_common(k)]
