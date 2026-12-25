@@ -123,3 +123,26 @@ results/learned_strong.json + dataset_stats.json;
 `python3 graphs_strong.py` -> results/graphs_strong.png;
 `python3 check_rust_parity.py` -> results/rust_parity.txt;
 `python3 manifest.py` -> results/manifest.json.
+
+## Explainable search (2026-12-25)
+
+`BM25Index.search_explain(query, k)` returns the same ranking as
+`search`, plus why each document matched: for every query term, the
+exact spelling variant that hit, its probability p(v|w), IDF, weighted
+TF and BM25 contribution. Total score is the sum of match scores;
+query terms that missed are absent, so partial matches and short-token
+collisions are visible instead of hidden inside one number. Equal
+scores now tie-break by doc_id, keeping evaluation order deterministic.
+
+Try it:
+
+    python3 explain_demo.py --query "gana acha hai"
+    python3 explain_demo.py --query "barish chata" --mode plain   # misses
+    python3 explain_demo.py --query "nahi aya" --json
+
+Modes: `variant` (index lattice), `query` (query-time lattice, 1.0x
+blow-up), `plain`, `normalize`. `--doc` repeats to search your own
+sentences; `--budget` and `--gamma` expose B and the probability
+exponent. Note the trace names the indexed variant: with the index
+lattice a document token `nhi` is stored under `nahi` at weighted
+tf 0.95, so the match reads `nahi -> nahi, tf=0.95`.
