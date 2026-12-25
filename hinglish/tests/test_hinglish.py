@@ -52,3 +52,41 @@ def test_mine_variants_multi():
     learned, learned_map, stats = mine_variants_multi(rows, min_count=2)
     assert learned_map["nhi"] == "nahi"
     assert stats["annotator_versions"] == 3
+
+
+def test_search_explain_names_matched_variant():
+    docs = ["gaana accha hai", "thi bhai hai"]
+    results = BM25Index(docs, "variant", 4).search_explain("gana acha", 2)
+    assert results[0]["doc_id"] == 0
+    matched = {m["query_term"]: m["matched_variant"] for m in results[0]["matches"]}
+    assert matched == {"gana": "gaana", "acha": "accha"}
+
+
+def test_search_explain_score_is_sum_of_matches():
+    docs = ["gaana accha hai", "baarish me chhata lena"]
+    for result in BM25Index(docs, "variant", 4).search_explain("gana barish", 2):
+        assert abs(result["score"] - sum(m["score"] for m in result["matches"])) < 1e-9
+
+
+def test_search_explain_agrees_with_search():
+    docs = ["wo nhi aya", "nahi aaya wo", "thi bhai hai"]
+    index = BM25Index(docs, "variant", 4)
+    assert [r["doc_id"] for r in index.search_explain("nahi aya", 3)] == index.search("nahi aya", 3)
+
+
+def test_search_explain_partial_match_is_visible():
+    docs = ["gaana accha hai"]
+    results = BM25Index(docs, "variant", 4).search_explain("gana zzzqqq", 1)
+    assert [m["query_term"] for m in results[0]["matches"]] == ["gana"]
+
+
+def test_search_ties_break_by_doc_id():
+    docs = ["gaana hai", "gaana hai", "gaana hai"]
+    assert BM25Index(docs, "plain").search("gaana", 3) == [0, 1, 2]
+
+
+def test_search_explain_empty_and_zero_k():
+    index = BM25Index(["gaana hai"], "variant", 4)
+    assert index.search_explain("zzzqqq", 5) == []
+    assert index.search_explain("gaana", 0) == []
+    assert index.search("gaana", 0) == []
