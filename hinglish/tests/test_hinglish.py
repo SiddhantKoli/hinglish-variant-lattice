@@ -90,3 +90,18 @@ def test_search_explain_empty_and_zero_k():
     assert index.search_explain("zzzqqq", 5) == []
     assert index.search_explain("gaana", 0) == []
     assert index.search("gaana", 0) == []
+
+
+def test_explain_demo_format_shows_variant_trace():
+    from explain_demo import build_index, format_results
+    index = build_index(["gaana accha hai"], "variant", 4, 1.0)
+    text = format_results("gana acha", index.search_explain("gana acha", 1))
+    assert "gana -> gaana" in text and "acha -> accha" in text
+
+
+def test_explain_demo_plain_mode_misses_respelling():
+    from explain_demo import build_index
+    docs = ["baarish me chhata lena"]
+    assert build_index(docs, "plain", 4, 1.0).search("barish chata", 1) == []
+    assert build_index(docs, "variant", 4, 1.0).search("barish chata", 1) == [0]
+    assert build_index(docs, "query", 4, 1.0).search("barish chata", 1) == [0]
