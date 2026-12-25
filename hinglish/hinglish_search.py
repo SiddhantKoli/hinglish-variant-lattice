@@ -62,7 +62,13 @@ def normalize_token(w, learned_map=None):
 
 class BM25Index:
     def __init__(self, docs, mode="plain", budget=4, gamma=1.0, learned=None, source="both", learned_map=None):
-        self.docs=docs; self.mode=mode; self.budget=budget; self.gamma=gamma
+        if mode not in ("plain","variant","normalize"):
+            raise ValueError(f"unknown mode: {mode!r}")
+        if budget<1: raise ValueError("budget>=1")
+        if gamma<0: raise ValueError("gamma>=0")
+        if source not in ("rules","learned","both"):
+            raise ValueError(f"unknown source: {source!r}")
+        self.docs=list(docs); self.mode=mode; self.budget=budget; self.gamma=gamma
         self.learned=learned; self.source=source; self.learned_map=learned_map
         self.doc_tokens=[]; self.df=Counter(); self.postings=defaultdict(dict)
         total=0
