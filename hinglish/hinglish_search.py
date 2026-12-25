@@ -71,9 +71,9 @@ class BM25Index:
         self.docs=list(docs); self.mode=mode; self.budget=budget; self.gamma=gamma
         self.learned=learned; self.source=source; self.learned_map=learned_map
         self.doc_tokens=[]; self.df=Counter(); self.postings=defaultdict(dict)
-        total=0
+        total=0; self.base_postings=0
         for i,doc in enumerate(docs):
-            toks=tokenize(doc)
+            toks=tokenize(doc); self.base_postings+=len(set(toks))
             if mode=="normalize": toks=[normalize_token(t,self.learned_map) for t in toks]
             if mode=="variant":
                 expanded=[]
@@ -92,6 +92,20 @@ class BM25Index:
         self.N=len(docs); self.avgdl=total/max(1,self.N)
         self.index_terms=sum(len(v) for v in self.postings.values())
         self.vocab=len(self.postings)
+    def stats(self):
+        """Index size and configuration, for blow-up reporting."""
+        return {
+            "documents": self.N,
+            "mode": self.mode,
+            "budget": self.budget,
+            "gamma": self.gamma,
+            "vocab": self.vocab,
+            "postings": self.index_terms,
+            "base_postings": self.base_postings,
+            "blowup": (self.index_terms/self.base_postings
+                       if self.base_postings else 1.0),
+            "avg_doc_len": self.avgdl,
+        }
     def _idf(self,term):
         df=self.df.get(term,0); return math.log(1+(self.N-df+0.5)/(df+0.5)) if df else 0.0
     def _query_terms(self, word):
