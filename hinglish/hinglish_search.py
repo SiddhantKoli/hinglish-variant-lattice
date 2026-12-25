@@ -2,7 +2,7 @@
 Built as a research prototype to sit on top of Tantivy (MIT, quickwit-oss).
 Only variant generation / ranking / evaluation here are original work.
 """
-import math, re
+import json, math, re
 from collections import Counter, defaultdict
 
 TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -59,6 +59,33 @@ def variant_lattice(w, budget=4, learned=None, source="both"):
 def normalize_token(w, learned_map=None):
     if learned_map and w in learned_map: return learned_map[w]
     return CANON.get(w, SHORT_FORMS.get(w,w))
+
+def load_learned(path):
+    """Load a learned variant dictionary saved by the data builders.
+
+    Accepts the results/*.json shape {"learned": {word: [[variant, p],
+    ...]}, "learned_map": {...}} or a bare {word: [[variant, p]]} dict.
+    Returns (learned, learned_map) ready for BM25Index, with variant
+    lists converted back to (variant, probability) tuples.
+    """
+    with open(path,encoding="utf-8") as handle:
+        payload=json.load(handle)
+    raw=payload.get("learned",payload) if isinstance(payload,dict) else None
+    if not isinstance(raw,dict):
+        raise ValueError(f"{path}: no learned variant dictionary found")
+    learned={}
+    for word,variants in raw.items():
+        cleaned=[]
+        for variant,probability in variants:
+            probability=float(probability)
+            if not 0.0<probability<=1.0:
+                raise ValueError(
+                    f"{path}: probability for {word!r}->{variant!r} "
+                    f"must be in (0, 1], got {probability}")
+            cleaned.append((variant,probability))
+        if cleaned: learned[word]=cleaned
+    learned_map=payload.get("learned_map",{}) if isinstance(payload,dict) else {}
+    return learned,dict(learned_map)
 
 class BM25Index:
     def __init__(self, docs, mode="plain", budget=4, gamma=1.0, learned=None, source="both", learned_map=None):
