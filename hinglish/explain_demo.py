@@ -84,6 +84,10 @@ def build_parser():
     parser.add_argument("--min-coverage", type=float, default=0.0,
                         help="only show docs matching at least this "
                              "fraction of query terms (0-1)")
+    parser.add_argument("--show-lattice", action="store_true",
+                        help="print the variant lattice searched per term")
+    parser.add_argument("--stats", action="store_true",
+                        help="print index size and posting blow-up")
     parser.add_argument("--json", action="store_true",
                         help="print raw JSON instead of the readable trace")
     return parser
@@ -102,9 +106,27 @@ def main():
     index = build_index(docs, args.mode, args.budget, args.gamma,
                         learned, learned_map)
     results = index.search_explain(args.query, args.k, args.min_coverage)
+    lattice = index.lattice_for_query(args.query)
     if args.json:
-        print(json.dumps({"query": args.query, "results": results}, indent=2))
+        payload = {"query": args.query, "results": results}
+        if args.show_lattice:
+            payload["lattice"] = {
+                term: [[v, p] for v, p in variants]
+                for term, variants in lattice.items()
+            }
+        if args.stats:
+            payload["stats"] = index.stats()
+        print(json.dumps(payload, indent=2))
     else:
+        if args.stats:
+            stats = index.stats()
+            print(f'index: {stats["documents"]} docs, vocab {stats["vocab"]}, '
+                  f'postings {stats["postings"]} '
+                  f'(blow-up {stats["blowup"]:.2f}x)')
+        if args.show_lattice:
+            for term, variants in lattice.items():
+                shown = ", ".join(f"{v} ({p:.2f})" for v, p in variants)
+                print(f"lattice {term}: {shown}")
         print(format_results(args.query, results))
 
 
