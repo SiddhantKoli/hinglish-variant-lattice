@@ -173,8 +173,11 @@ class BM25Index:
             if word not in lattice:
                 lattice[word]=self._query_terms(word)
         return lattice
-    def search(self, query, k=10):
+    def search(self, query, k=10, min_coverage=0.0):
         if k<1: return []
+        if min_coverage>0:
+            return [r["doc_id"] for r in
+                    self.search_explain(query,k,min_coverage)]
         return [doc_id for doc_id,_score,_matches in self._ranked(query)[:k]]
     def _highlight(self, doc_id, matches):
         """Document with matched tokens wrapped in **...**.
@@ -192,7 +195,7 @@ class BM25Index:
                     lowered,self.budget,self.learned,self.source))
             return f"**{token}**" if forms & wanted else token
         return re.sub(r"[A-Za-z0-9]+",mark,self.docs[doc_id])
-    def search_explain(self, query, k=10):
+    def search_explain(self, query, k=10, min_coverage=0.0):
         """Ranked results with the reason each document matched.
 
         Each result is JSON-serialisable: doc_id, document, total score
@@ -202,22 +205,27 @@ class BM25Index:
         and short-token collisions are visible at a glance.
         """
         if k<1: return []
+        if not 0.0<=min_coverage<=1.0:
+            raise ValueError("min_coverage must be between 0 and 1")
         query_terms=list(dict.fromkeys(tokenize(query)))
         results=[]
-        for rank,(doc_id,score,matches) in enumerate(self._ranked(query)[:k],1):
+        for doc_id,score,matches in self._ranked(query):
             matched_terms={m["query_term"] for m in matches}
+            coverage=(len(matched_terms)/len(query_terms)
+                      if query_terms else 0.0)
+            if coverage<min_coverage: continue
             results.append({
-                "rank": rank,
+                "rank": len(results)+1,
                 "doc_id": doc_id,
                 "document": self.docs[doc_id],
                 "highlighted_document": self._highlight(doc_id,matches),
                 "score": score,
-                "coverage": (len(matched_terms)/len(query_terms)
-                             if query_terms else 0.0),
+                "coverage": coverage,
                 "unmatched_terms": [t for t in query_terms
                                     if t not in matched_terms],
                 "matches": matches,
             })
+            if len(results)>=k: break
         return results
 
 class QueryVariantIndex(BM25Index):
