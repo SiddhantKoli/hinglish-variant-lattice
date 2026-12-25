@@ -176,6 +176,22 @@ class BM25Index:
     def search(self, query, k=10):
         if k<1: return []
         return [doc_id for doc_id,_score,_matches in self._ranked(query)[:k]]
+    def _highlight(self, doc_id, matches):
+        """Document with matched tokens wrapped in **...**.
+
+        A token counts as matched if it is the matched variant itself
+        or (index lattice) expands to it, so doc token `nhi` highlights
+        when the query matched its indexed form `nahi`.
+        """
+        wanted={m["matched_variant"] for m in matches}
+        def mark(match):
+            token=match.group(0); lowered=token.lower()
+            forms={lowered}
+            if self.mode=="variant":
+                forms.update(v for v,_p in variant_lattice(
+                    lowered,self.budget,self.learned,self.source))
+            return f"**{token}**" if forms & wanted else token
+        return re.sub(r"[A-Za-z0-9]+",mark,self.docs[doc_id])
     def search_explain(self, query, k=10):
         """Ranked results with the reason each document matched.
 
@@ -190,6 +206,7 @@ class BM25Index:
             {
                 "doc_id": doc_id,
                 "document": self.docs[doc_id],
+                "highlighted_document": self._highlight(doc_id,matches),
                 "score": score,
                 "matches": matches,
             }
