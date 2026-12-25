@@ -36,8 +36,13 @@ def format_results(query, results):
     for rank, result in enumerate(results, start=1):
         lines.append(
             f'  {rank}. doc {result["doc_id"]}  score {result["score"]:.4f}'
-            f'  "{result["document"]}"'
+            f'  coverage {result.get("coverage", 1.0):.0%}'
+            f'  "{result.get("highlighted_document", result["document"])}"'
         )
+        if result.get("unmatched_terms"):
+            lines.append(
+                f'       unmatched: {", ".join(result["unmatched_terms"])}'
+            )
         for match in result["matches"]:
             lines.append(
                 f'       {match["query_term"]} -> {match["matched_variant"]}'
