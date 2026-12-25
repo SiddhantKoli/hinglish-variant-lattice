@@ -115,3 +115,75 @@ def test_explain_demo_rejects_zero_budget():
         assert error.code == 2
     else:
         raise AssertionError("zero budget should be rejected")
+
+
+def test_index_validation():
+    for kwargs in ({"mode": "nope"}, {"budget": 0}, {"gamma": -1},
+                   {"source": "nope"}):
+        try:
+            BM25Index(["gaana hai"], **kwargs)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"should reject {kwargs}")
+
+
+def test_index_stats_blowup():
+    docs = ["gaana accha hai", "baarish chhata"]
+    assert BM25Index(docs, "plain").stats()["blowup"] == 1.0
+    variant = BM25Index(docs, "variant", 4).stats()
+    assert variant["postings"] > variant["base_postings"]
+    assert variant["blowup"] > 1.0 and variant["documents"] == 2
+    from hinglish_search import QueryVariantIndex
+    assert QueryVariantIndex(docs, 4).stats()["blowup"] == 1.0
+
+
+def test_lattice_for_query_dedupes_terms():
+    index = BM25Index(["gaana hai"], "variant", 4)
+    lattice = index.lattice_for_query("gana gana nhi")
+    assert list(lattice) == ["gana", "nhi"]
+    assert ("gaana", 0.9) in lattice["gana"]
+    assert len(lattice["nhi"]) <= 4
+
+
+def test_highlight_marks_indexed_form():
+    index = BM25Index(["wo nhi aya, gaana suna"], "variant", 4)
+    result = index.search_explain("nahi gana", 1)[0]
+    assert result["highlighted_document"] == "wo **nhi** aya, **gaana** suna"
+
+
+def test_coverage_unmatched_and_filter():
+    index = BM25Index(["gaana hai", "gaana accha hai"], "variant", 4)
+    results = index.search_explain("gana acha zzz", 2)
+    assert results[0]["rank"] == 1 and results[0]["unmatched_terms"] == ["zzz"]
+    assert abs(results[0]["coverage"] - 2 / 3) < 1e-9
+    assert index.search("gana acha", 2, min_coverage=1.0) == [1]
+    try:
+        index.search_explain("gana", 1, min_coverage=1.5)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("min_coverage above 1 should be rejected")
+
+
+def test_load_learned_roundtrip():
+    import json, os, tempfile
+    from hinglish_search import load_learned
+    path = os.path.join(tempfile.mkdtemp(), "learned.json")
+    with open(path, "w") as handle:
+        json.dump({"learned": {"nhi": [["nahi", 0.96]]},
+                   "learned_map": {"nhi": "nahi"}}, handle)
+    learned, learned_map = load_learned(path)
+    assert learned == {"nhi": [("nahi", 0.96)]}
+    assert learned_map == {"nhi": "nahi"}
+    index = BM25Index(["wo nhi aya"], "variant", 2, learned=learned,
+                      source="learned")
+    assert index.search("nahi", 1) == [0]
+
+
+def test_explain_demo_csv():
+    from explain_demo import build_index, format_csv
+    index = build_index(["gaana accha hai"], "variant", 4, 1.0)
+    rows = format_csv(index.search_explain("gana zzz", 1)).splitlines()
+    assert rows[0].startswith("rank,doc_id,score,coverage")
+    assert "gana->gaana" in rows[1] and rows[1].endswith("zzz")
