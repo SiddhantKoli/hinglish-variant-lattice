@@ -144,6 +144,25 @@ class BM25Index:
     def search(self, query, k=10):
         if k<1: return []
         return [doc_id for doc_id,_score,_matches in self._ranked(query)[:k]]
+    def search_explain(self, query, k=10):
+        """Ranked results with the reason each document matched.
+
+        Each result is JSON-serialisable: doc_id, document, total score
+        and one match entry per query term that hit, naming the exact
+        spelling variant responsible. Query terms with no match in a
+        document are simply absent from its matches, so partial matches
+        and short-token collisions are visible at a glance.
+        """
+        if k<1: return []
+        return [
+            {
+                "doc_id": doc_id,
+                "document": self.docs[doc_id],
+                "score": score,
+                "matches": matches,
+            }
+            for doc_id,score,matches in self._ranked(query)[:k]
+        ]
 
 class QueryVariantIndex(BM25Index):
     """Plain index, lattice only at query time: blow-up = 1 by construction."""
