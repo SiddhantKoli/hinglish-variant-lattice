@@ -146,3 +146,24 @@ sentences; `--budget` and `--gamma` expose B and the probability
 exponent. Note the trace names the indexed variant: with the index
 lattice a document token `nhi` is stored under `nahi` at weighted
 tf 0.95, so the match reads `nahi -> nahi, tf=0.95`.
+
+More of the same toolbox (also 2026-12-25):
+
+- `search_explain` also returns `rank`, `coverage` (fraction of query
+  terms matched), `unmatched_terms` and `highlighted_document` with
+  matched tokens wrapped in `**...**` — including the indexed-form
+  case, where doc token `nhi` highlights for query `nahi`.
+- `search(query, k, min_coverage=1.0)` keeps only documents matching
+  every query term; any threshold in [0, 1] works.
+- `index.stats()` reports documents, vocab, postings, base postings
+  and posting blow-up (1.0 for plain and query-lattice by construction).
+- `index.lattice_for_query(query)` shows the exact variants and
+  probabilities the budget bought per term.
+- `load_learned(path)` reads `results/learned_variants.json` (or the
+  strong-dataset file) into `(learned, learned_map)` for the index.
+- Demo flags: `--learned PATH`, `--min-coverage`, `--show-lattice`,
+  `--stats`, `--csv` (one row per result), `--json`.
+
+    python3 explain_demo.py --query "nahi aaya" \
+        --learned results/learned_variants.json --show-lattice --stats
+    python3 explain_demo.py --query "gana acha" --csv
