@@ -12,7 +12,7 @@ Examples:
 import argparse
 import json
 
-from hinglish_search import BM25Index, QueryVariantIndex
+from hinglish_search import BM25Index, QueryVariantIndex, load_learned
 
 SAMPLE_DOCS = [
     "gaana accha hai, phir se sunao",
@@ -23,10 +23,12 @@ SAMPLE_DOCS = [
 ]
 
 
-def build_index(docs, mode, budget, gamma):
+def build_index(docs, mode, budget, gamma, learned=None, learned_map=None):
     if mode == "query":
-        return QueryVariantIndex(docs, budget=budget, gamma=gamma)
-    return BM25Index(docs, mode=mode, budget=budget, gamma=gamma)
+        return QueryVariantIndex(docs, budget=budget, gamma=gamma,
+                                 learned=learned)
+    return BM25Index(docs, mode=mode, budget=budget, gamma=gamma,
+                     learned=learned, learned_map=learned_map)
 
 
 def format_results(query, results):
@@ -76,17 +78,30 @@ def build_parser():
     parser.add_argument("--gamma", type=float, default=1.0,
                         help="exponent on variant probability")
     parser.add_argument("--k", type=positive_int, default=5)
+    parser.add_argument("--learned", metavar="PATH",
+                        help="learned variant dictionary JSON, e.g. "
+                             "results/learned_variants.json")
+    parser.add_argument("--min-coverage", type=float, default=0.0,
+                        help="only show docs matching at least this "
+                             "fraction of query terms (0-1)")
     parser.add_argument("--json", action="store_true",
                         help="print raw JSON instead of the readable trace")
     return parser
 
 
 def main():
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
 
+    if not 0.0 <= args.min_coverage <= 1.0:
+        parser.error("--min-coverage must be between 0 and 1")
     docs = args.docs or SAMPLE_DOCS
-    index = build_index(docs, args.mode, args.budget, args.gamma)
-    results = index.search_explain(args.query, args.k)
+    learned = learned_map = None
+    if args.learned:
+        learned, learned_map = load_learned(args.learned)
+    index = build_index(docs, args.mode, args.budget, args.gamma,
+                        learned, learned_map)
+    results = index.search_explain(args.query, args.k, args.min_coverage)
     if args.json:
         print(json.dumps({"query": args.query, "results": results}, indent=2))
     else:
