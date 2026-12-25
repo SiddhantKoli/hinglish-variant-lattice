@@ -102,6 +102,34 @@ class BM25Index:
         length_norm=1.2*(0.25+0.75*dl/self.avgdl) if self.avgdl else 1.2
         score=idf*(tf*2.2)/(tf+length_norm)*(probability**self.gamma)
         return score, idf
+    def _contributions(self, query):
+        """Best variant match per query term and document.
+
+        Returns {doc_id: [match, ...]} where each match records the query
+        term, the variant that actually matched, its probability, IDF,
+        weighted term frequency and BM25 contribution. This is the same
+        max-over-variants rule used for ranking, kept inspectable so a
+        miss can be debugged instead of guessed at.
+        """
+        by_doc=defaultdict(list)
+        for word in tokenize(query):
+            best={}
+            for variant,probability in self._query_terms(word):
+                for doc_id,tf in self.postings.get(variant,{}).items():
+                    score,idf=self._term_score(variant,doc_id,tf,probability)
+                    match={
+                        "query_term": word,
+                        "matched_variant": variant,
+                        "probability": probability,
+                        "idf": idf,
+                        "tf": tf,
+                        "score": score,
+                    }
+                    if doc_id not in best or score>best[doc_id]["score"]:
+                        best[doc_id]=match
+            for doc_id,match in best.items():
+                by_doc[doc_id].append(match)
+        return by_doc
     def search(self, query, k=10):
         scores=Counter(); q=tokenize(query)
         for w in q:
