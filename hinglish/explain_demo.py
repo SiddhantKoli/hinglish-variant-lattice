@@ -10,6 +10,8 @@ Examples:
     python3 explain_demo.py --query "barish chata" --json
 """
 import argparse
+import csv
+import io
 import json
 
 from hinglish_search import BM25Index, QueryVariantIndex, load_learned
@@ -54,6 +56,23 @@ def format_results(query, results):
     return "\n".join(lines)
 
 
+def format_csv(results):
+    """One row per result, for pasting into a spreadsheet or paper table."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["rank", "doc_id", "score", "coverage", "document",
+                     "matched_variants", "unmatched_terms"])
+    for result in results:
+        writer.writerow([
+            result["rank"], result["doc_id"], f'{result["score"]:.6f}',
+            f'{result["coverage"]:.3f}', result["document"],
+            ";".join(f'{m["query_term"]}->{m["matched_variant"]}'
+                     for m in result["matches"]),
+            ";".join(result["unmatched_terms"]),
+        ])
+    return buffer.getvalue().rstrip("\n")
+
+
 def positive_int(value):
     number = int(value)
     if number < 1:
@@ -88,8 +107,11 @@ def build_parser():
                         help="print the variant lattice searched per term")
     parser.add_argument("--stats", action="store_true",
                         help="print index size and posting blow-up")
-    parser.add_argument("--json", action="store_true",
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true",
                         help="print raw JSON instead of the readable trace")
+    output.add_argument("--csv", action="store_true",
+                        help="print one CSV row per result")
     return parser
 
 
@@ -107,7 +129,9 @@ def main():
                         learned, learned_map)
     results = index.search_explain(args.query, args.k, args.min_coverage)
     lattice = index.lattice_for_query(args.query)
-    if args.json:
+    if args.csv:
+        print(format_csv(results))
+    elif args.json:
         payload = {"query": args.query, "results": results}
         if args.show_lattice:
             payload["lattice"] = {
