@@ -161,6 +161,18 @@ class BM25Index:
             ranked.append((doc_id,sum(m["score"] for m in matches),matches))
         ranked.sort(key=lambda item:(-item[1],item[0]))
         return ranked
+    def lattice_for_query(self, query):
+        """Variant lattice per query term, as searched.
+
+        Returns {term: [(variant, probability), ...]} in query order,
+        deduplicated. This is what the budget B actually bought for a
+        query, inspectable before looking at any results.
+        """
+        lattice={}
+        for word in tokenize(query):
+            if word not in lattice:
+                lattice[word]=self._query_terms(word)
+        return lattice
     def search(self, query, k=10):
         if k<1: return []
         return [doc_id for doc_id,_score,_matches in self._ranked(query)[:k]]
