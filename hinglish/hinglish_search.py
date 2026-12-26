@@ -29,6 +29,24 @@ def edit_distance(a, b):
         previous = current
     return previous[-1]
 
+def phonetic_key(word):
+    """Coarse Hinglish sound key: gaana/gana and baarish/barish collide.
+
+    Only a suggestion-ranking signal, never a search term by itself,
+    so its collisions (the known short-token problem) cannot hurt
+    ranking; they only nudge did-you-mean ordering.
+    """
+    key = word.lower()
+    for long, short in [("chh", "ch"), ("ph", "f"), ("sh", "s"),
+                        ("aa", "a"), ("ee", "i"), ("oo", "u"),
+                        ("v", "w"), ("z", "j")]:
+        key = key.replace(long, short)
+    key = re.sub(r"([bcdfgjkpst])h", r"\1", key)
+    key = re.sub(r"(.)\1+", r"\1", key)
+    if key.endswith("a") and len(key) > 3:
+        key = key[:-1]
+    return key
+
 def _variants_raw(w):
     out={}
     def add(v,p):
@@ -230,14 +248,17 @@ class BM25Index:
                 continue
             distance = edit_distance(word, candidate)
             probability = lattice.get(candidate, 0.0)
-            if distance > max_distance and not probability:
+            same_sound = phonetic_key(candidate) == phonetic_key(word)
+            if distance > max_distance and not probability and not same_sound:
                 continue
             suggestions.append({
                 "term": candidate,
                 "distance": distance,
                 "lattice_probability": probability,
+                "same_phonetic_key": same_sound,
                 "document_frequency": frequency,
-                "score": probability + 1.0 / (1 + distance),
+                "score": (probability + 1.0 / (1 + distance)
+                          + (0.25 if same_sound else 0.0)),
             })
         suggestions.sort(key=lambda item: (-item["score"], item["distance"],
                                           item["term"]))
