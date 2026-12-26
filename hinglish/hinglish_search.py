@@ -263,6 +263,37 @@ class BM25Index:
         suggestions.sort(key=lambda item: (-item["score"], item["distance"],
                                           item["term"]))
         return suggestions[:limit]
+    def segment_token(self, word, max_parts=3):
+        """Split a joined token into real document words, if possible.
+
+        Joined words were a named failure pattern (FAILURES.md): a
+        query term like `nahiaya` matches nothing, but `nahi aya` does.
+        Dynamic programming over document vocabulary, scoring splits by
+        word frequency with a penalty per extra part so a single real
+        word is never chopped up. Returns [] when no split exists or
+        the word already occurs as-is.
+        """
+        word = word.lower()
+        if word in self.document_vocab or len(word) < 4 or max_parts < 2:
+            return []
+        # best[i] = (score, parts) for word[:i]
+        best = {0: (0.0, [])}
+        for end in range(2, len(word) + 1):
+            for start in range(0, end - 1):
+                if start not in best:
+                    continue
+                part = word[start:end]
+                if part not in self.document_vocab:
+                    continue
+                score, parts = best[start]
+                if len(parts) >= max_parts:
+                    continue
+                candidate = (score + math.log1p(self.document_vocab[part])
+                             - (0.5 if parts else 0.0), parts + [part])
+                if end not in best or candidate[0] > best[end][0]:
+                    best[end] = candidate
+        result = best.get(len(word), (0.0, []))[1]
+        return result if len(result) >= 2 else []
     def suggest_query(self, query, limit=3):
         """Per-term suggestions plus a corrected query string.
 
