@@ -375,6 +375,20 @@ class BM25Index:
         related.sort(key=lambda item: (-item["score"],
                                        -item["cooccurrence"], item["term"]))
         return related[:limit]
+    def popular_terms(self, limit=10, min_length=3):
+        """Most frequent document words, for empty-query suggestions.
+
+        Ranked by document frequency then alphabetically. Short glue
+        words are filtered by min_length so the list reads like topics,
+        not like `hai` / `me` / `wo` on repeat.
+        """
+        if limit < 1:
+            raise ValueError("limit>=1")
+        terms = [(word, count) for word, count in self.document_vocab.items()
+                 if len(word) >= min_length]
+        terms.sort(key=lambda item: (-item[1], item[0]))
+        return [{"term": word, "document_frequency": count}
+                for word, count in terms[:limit]]
     def lattice_for_query(self, query):
         """Variant lattice per query term, as searched.
 
