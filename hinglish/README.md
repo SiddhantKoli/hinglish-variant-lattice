@@ -194,3 +194,19 @@ returns document words starting with the prefix, most frequent first,
 and `python3 explain_demo.py --complete ba` prints them. `index.stats()`
 also reports `document_vocab`, the distinct words actually in the
 documents, next to the expanded index vocab.
+
+Suggestion layer, second half (2026-12-26):
+
+- Suggestions also use a coarse Hinglish phonetic key
+  (`phonetic_key`: gaana/gana, baarish/barish collide), exposed as
+  `same_phonetic_key` on each suggestion.
+- `segment_token("nahiaya")` splits joined query tokens into real
+  document words by dynamic programming; `suggest_query` uses it, so
+  the corrected query becomes `nahi aya`. Joined words were a named
+  failure pattern in FAILURES.md.
+- `related_terms(word)` ranks co-occurring document words;
+  `popular_terms()` lists frequent document words for empty queries.
+- Demo flags: `--related TERM`, `--popular`.
+- `python3 evaluate_suggestions.py` measures suggestion accuracy@1/@3
+  on lattice respellings of document words. Sanity check only: the
+  respellings come from the same rule families, not real user typos.
