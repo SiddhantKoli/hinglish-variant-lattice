@@ -257,3 +257,11 @@ def test_suggest_terms_validation_and_limit():
             pass
         else:
             raise AssertionError(f"should reject {kwargs}")
+
+
+def test_format_suggestions_shows_correction():
+    from explain_demo import build_index, format_suggestions
+    index = build_index(["baarish me chhata lena"], "plain", 4, 1.0)
+    text = format_suggestions(index.suggest_query("barish chata"))
+    assert 'did you mean for "barish": baarish' in text
+    assert 'corrected query: "baarish chhata"' in text

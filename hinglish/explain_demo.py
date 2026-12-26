@@ -56,6 +56,22 @@ def format_results(query, results):
     return "\n".join(lines)
 
 
+def format_suggestions(info):
+    """Readable did-you-mean lines for the demo's --suggest flag."""
+    lines = []
+    for term in info["terms"]:
+        if term["in_documents"] or not term["suggestions"]:
+            continue
+        shown = ", ".join(
+            f'{s["term"]} (distance {s["distance"]}, '
+            f'p={s["lattice_probability"]:.2f})'
+            for s in term["suggestions"])
+        lines.append(f'did you mean for "{term["query_term"]}": {shown}')
+    if info["changed"]:
+        lines.append(f'corrected query: "{info["corrected_query"]}"')
+    return "\n".join(lines)
+
+
 def format_csv(results):
     """One row per result, for pasting into a spreadsheet or paper table."""
     buffer = io.StringIO()
