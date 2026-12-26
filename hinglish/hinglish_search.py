@@ -241,6 +241,33 @@ class BM25Index:
         suggestions.sort(key=lambda item: (-item["score"], item["distance"],
                                           item["term"]))
         return suggestions[:limit]
+    def suggest_query(self, query, limit=3):
+        """Per-term suggestions plus a corrected query string.
+
+        Terms that already occur in the documents are left alone.
+        A missing term is replaced by its top suggestion when one
+        exists, and kept as typed when nothing is close, so the
+        correction never silently invents a different search.
+        """
+        terms = []
+        corrected = []
+        for word in tokenize(query):
+            if word in self.document_vocab:
+                terms.append({"query_term": word, "in_documents": True,
+                              "suggestions": []})
+                corrected.append(word)
+                continue
+            suggestions = self.suggest_terms(word, limit=limit)
+            terms.append({"query_term": word, "in_documents": False,
+                          "suggestions": suggestions})
+            corrected.append(suggestions[0]["term"] if suggestions else word)
+        corrected_query = " ".join(corrected)
+        return {
+            "query": query,
+            "terms": terms,
+            "corrected_query": corrected_query,
+            "changed": corrected_query != " ".join(tokenize(query)),
+        }
     def lattice_for_query(self, query):
         """Variant lattice per query term, as searched.
 

@@ -211,3 +211,20 @@ def test_suggest_terms_only_real_document_words():
     terms = [s["term"] for s in index.suggest_terms("barish", limit=5)]
     assert terms[0] == "baarish"
     assert "barish" not in terms  # never suggests the typed word itself
+
+
+def test_suggest_query_corrects_only_missing_terms():
+    index = BM25Index(["gaana accha hai", "baarish chhata"], "variant", 4)
+    info = index.suggest_query("gana accha")
+    assert info["corrected_query"] == "gaana accha"
+    assert info["changed"] is True
+    by_term = {t["query_term"]: t for t in info["terms"]}
+    assert by_term["accha"]["in_documents"] is True
+    assert by_term["gana"]["suggestions"][0]["term"] == "gaana"
+
+
+def test_suggest_query_keeps_unknown_word_as_typed():
+    index = BM25Index(["gaana hai"], "variant", 4)
+    info = index.suggest_query("zzzqqq")
+    assert info["corrected_query"] == "zzzqqq"
+    assert info["changed"] is False
