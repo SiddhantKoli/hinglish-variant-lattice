@@ -61,6 +61,10 @@ def format_suggestions(info):
     """Readable did-you-mean lines for the demo's --suggest flag."""
     lines = []
     for term in info["terms"]:
+        if term.get("segmentation"):
+            lines.append(f'joined words in "{term["query_term"]}": '
+                         f'{" ".join(term["segmentation"])}')
+            continue
         if term["in_documents"] or not term["suggestions"]:
             continue
         shown = ", ".join(
@@ -123,6 +127,10 @@ def build_parser():
     parser.add_argument("--suggest", action="store_true",
                         help="show did-you-mean spellings and, when the "
                              "search is weak, results for the corrected query")
+    parser.add_argument("--related", metavar="TERM",
+                        help="show document words that co-occur with TERM")
+    parser.add_argument("--popular", action="store_true",
+                        help="show most frequent document words and exit")
     parser.add_argument("--complete", metavar="PREFIX",
                         help="autocomplete a half-typed term from "
                              "document words and exit")
@@ -160,6 +168,10 @@ def main():
         learned, learned_map = load_learned(args.learned)
     index = build_index(docs, args.mode, args.budget, args.gamma,
                         learned, learned_map)
+    if args.popular:
+        for item in index.popular_terms():
+            print(f'{item["term"]} ({item["document_frequency"]}x)')
+        return
     results = index.search_explain(args.query, args.k, args.min_coverage)
     suggestion_info = index.suggest_query(args.query) if args.suggest else None
     lattice = index.lattice_for_query(args.query)
@@ -188,6 +200,11 @@ def main():
                 shown = ", ".join(f"{v} ({p:.2f})" for v, p in variants)
                 print(f"lattice {term}: {shown}")
         print(format_results(args.query, results))
+        if args.related:
+            related = index.related_terms(args.related)
+            shown = ", ".join(f'{r["term"]} ({r["score"]:.2f})'
+                              for r in related)
+            print(f'related to "{args.related}": {shown or "nothing"}')
         if suggestion_info is not None:
             shown = format_suggestions(suggestion_info)
             if shown:
