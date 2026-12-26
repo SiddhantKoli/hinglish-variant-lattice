@@ -167,3 +167,25 @@ More of the same toolbox (also 2026-12-25):
     python3 explain_demo.py --query "nahi aaya" \
         --learned results/learned_variants.json --show-lattice --stats
     python3 explain_demo.py --query "gana acha" --csv
+
+## Did-you-mean suggestions (2026-12-26)
+
+When a query word does not occur in the documents at all, the index can
+now suggest real document spellings instead of just missing:
+`index.suggest_terms("gana")` ranks candidates that actually occur in
+the documents by lattice probability plus edit distance, so a known
+Hinglish respelling (`gana -> gaana`, p=0.90) beats a merely close
+word. `index.suggest_query("barish chata")` leaves words that already
+occur alone, replaces missing ones with their top suggestion, and
+keeps a word as typed when nothing is close — it never invents a
+different search silently. `index.search_with_suggestions(query)`
+returns the original explained results plus corrected results only
+when the original search was empty or partial; a fully matching query
+is never second-guessed.
+
+    python3 explain_demo.py --query "barish chata" --mode plain --suggest
+
+Plain mode misses both words, suggests `baarish` / `chhata`, and shows
+the corrected search finding the document. Suggestions are a
+debugging and UX layer only — they do not change ranking, the
+evaluation protocol, or any paper numbers.
