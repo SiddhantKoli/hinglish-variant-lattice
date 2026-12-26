@@ -12,6 +12,41 @@ CANON = {"nahin":"nahi","nhi":"nahi","nai":"nahi","acha":"accha","barish":"baari
 
 def tokenize(text): return TOKEN_RE.findall(text.lower())
 
+def edit_distance(a, b):
+    """Levenshtein distance between two tokens (insert/delete/substitute).
+
+    Used only to rank spelling suggestions; the lattice probabilities
+    stay the ranking signal for search itself.
+    """
+    if a == b:
+        return 0
+    previous = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        current = [i]
+        for j, cb in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1,
+                               previous[j - 1] + (ca != cb)))
+        previous = current
+    return previous[-1]
+
+def phonetic_key(word):
+    """Coarse Hinglish sound key: gaana/gana and baarish/barish collide.
+
+    Only a suggestion-ranking signal, never a search term by itself,
+    so its collisions (the known short-token problem) cannot hurt
+    ranking; they only nudge did-you-mean ordering.
+    """
+    key = word.lower()
+    for long, short in [("chh", "ch"), ("ph", "f"), ("sh", "s"),
+                        ("aa", "a"), ("ee", "i"), ("oo", "u"),
+                        ("v", "w"), ("z", "j")]:
+        key = key.replace(long, short)
+    key = re.sub(r"([bcdfgjkpst])h", r"\1", key)
+    key = re.sub(r"(.)\1+", r"\1", key)
+    if key.endswith("a") and len(key) > 3:
+        key = key[:-1]
+    return key
+
 def _variants_raw(w):
     out={}
     def add(v,p):
@@ -117,6 +152,7 @@ class BM25Index:
             for v,c in Counter(toks).items():
                 self.df[v]+=1; self.postings[v][i]=c
         self.N=len(docs); self.avgdl=total/max(1,self.N)
+        self.document_vocab=Counter(t for toks in self.doc_tokens for t in toks)
         self.index_terms=sum(len(v) for v in self.postings.values())
         self.vocab=len(self.postings)
     def stats(self):
@@ -132,6 +168,7 @@ class BM25Index:
             "blowup": (self.index_terms/self.base_postings
                        if self.base_postings else 1.0),
             "avg_doc_len": self.avgdl,
+            "document_vocab": len(self.document_vocab),
         }
     def _idf(self,term):
         df=self.df.get(term,0); return math.log(1+(self.N-df+0.5)/(df+0.5)) if df else 0.0
@@ -188,6 +225,170 @@ class BM25Index:
             ranked.append((doc_id,sum(m["score"] for m in matches),matches))
         ranked.sort(key=lambda item:(-item[1],item[0]))
         return ranked
+    def suggest_terms(self, word, limit=3, max_distance=2):
+        """Did-you-mean spellings for one term, from real document words.
+
+        Candidates must be words that actually occur in the documents,
+        never invented lattice forms. Ranking mixes the lattice
+        probability p(candidate|word) with edit distance, so a known
+        Hinglish respelling (gana -> gaana) beats a merely close word.
+        Each suggestion keeps its distance, lattice probability and
+        document frequency visible, like the explain trace does.
+        """
+        if limit < 1:
+            raise ValueError("limit>=1")
+        if max_distance < 0:
+            raise ValueError("max_distance>=0")
+        word = word.lower()
+        lattice = dict(variant_lattice(word, max(self.budget, 8),
+                                        self.learned, self.source))
+        suggestions = []
+        for candidate, frequency in self.document_vocab.items():
+            if candidate == word:
+                continue
+            distance = edit_distance(word, candidate)
+            probability = lattice.get(candidate, 0.0)
+            same_sound = phonetic_key(candidate) == phonetic_key(word)
+            if distance > max_distance and not probability and not same_sound:
+                continue
+            suggestions.append({
+                "term": candidate,
+                "distance": distance,
+                "lattice_probability": probability,
+                "same_phonetic_key": same_sound,
+                "document_frequency": frequency,
+                "score": (probability + 1.0 / (1 + distance)
+                          + (0.25 if same_sound else 0.0)),
+            })
+        suggestions.sort(key=lambda item: (-item["score"], item["distance"],
+                                          item["term"]))
+        return suggestions[:limit]
+    def segment_token(self, word, max_parts=3):
+        """Split a joined token into real document words, if possible.
+
+        Joined words were a named failure pattern (FAILURES.md): a
+        query term like `nahiaya` matches nothing, but `nahi aya` does.
+        Dynamic programming over document vocabulary, scoring splits by
+        word frequency with a penalty per extra part so a single real
+        word is never chopped up. Returns [] when no split exists or
+        the word already occurs as-is.
+        """
+        word = word.lower()
+        if word in self.document_vocab or len(word) < 4 or max_parts < 2:
+            return []
+        # best[i] = (score, parts) for word[:i]
+        best = {0: (0.0, [])}
+        for end in range(2, len(word) + 1):
+            for start in range(0, end - 1):
+                if start not in best:
+                    continue
+                part = word[start:end]
+                if part not in self.document_vocab:
+                    continue
+                score, parts = best[start]
+                if len(parts) >= max_parts:
+                    continue
+                candidate = (score + math.log1p(self.document_vocab[part])
+                             - (0.5 if parts else 0.0), parts + [part])
+                if end not in best or candidate[0] > best[end][0]:
+                    best[end] = candidate
+        result = best.get(len(word), (0.0, []))[1]
+        return result if len(result) >= 2 else []
+    def suggest_query(self, query, limit=3):
+        """Per-term suggestions plus a corrected query string.
+
+        Terms that already occur in the documents are left alone.
+        A missing term is replaced by its top suggestion when one
+        exists, and kept as typed when nothing is close, so the
+        correction never silently invents a different search.
+        """
+        terms = []
+        corrected = []
+        for word in tokenize(query):
+            if word in self.document_vocab:
+                terms.append({"query_term": word, "in_documents": True,
+                              "suggestions": [], "segmentation": []})
+                corrected.append(word)
+                continue
+            segmentation = self.segment_token(word)
+            if segmentation:
+                terms.append({"query_term": word, "in_documents": False,
+                              "suggestions": [],
+                              "segmentation": segmentation})
+                corrected.extend(segmentation)
+                continue
+            suggestions = self.suggest_terms(word, limit=limit)
+            terms.append({"query_term": word, "in_documents": False,
+                          "suggestions": suggestions,
+                          "segmentation": []})
+            corrected.append(suggestions[0]["term"] if suggestions else word)
+        corrected_query = " ".join(corrected)
+        return {
+            "query": query,
+            "terms": terms,
+            "corrected_query": corrected_query,
+            "changed": corrected_query != " ".join(tokenize(query)),
+        }
+    def complete_prefix(self, prefix, limit=5):
+        """Autocomplete a half-typed term from real document words.
+
+        Ranked by how often the word occurs in the documents, then
+        alphabetically, so the completion a user most likely wants
+        comes first and equal cases stay deterministic.
+        """
+        if limit < 1:
+            raise ValueError("limit>=1")
+        prefix = prefix.lower()
+        matches = [(word, count) for word, count
+                   in self.document_vocab.items()
+                   if word.startswith(prefix) and word != prefix]
+        matches.sort(key=lambda item: (-item[1], item[0]))
+        return [{"term": word, "document_frequency": count}
+                for word, count in matches[:limit]]
+    def related_terms(self, word, limit=5):
+        """Document words that keep company with `word`.
+
+        Co-occurrence over documents, scored by cosine-style overlap
+        co / sqrt(freq(word) * freq(other)) so a word appearing in
+        every document does not win just by being common. Useful for
+        query expansion ideas and for seeing what a term means in
+        this corpus; it does not change ranking by itself.
+        """
+        if limit < 1:
+            raise ValueError("limit>=1")
+        word = word.lower()
+        containing = [set(toks) for toks in self.doc_tokens if word in toks]
+        if not containing:
+            return []
+        co = Counter()
+        for toks in containing:
+            for other in toks:
+                if other != word:
+                    co[other] += 1
+        related = [{
+            "term": other,
+            "cooccurrence": count,
+            "document_frequency": self.document_vocab[other],
+            "score": count / math.sqrt(len(containing)
+                                       * self.document_vocab[other]),
+        } for other, count in co.items()]
+        related.sort(key=lambda item: (-item["score"],
+                                       -item["cooccurrence"], item["term"]))
+        return related[:limit]
+    def popular_terms(self, limit=10, min_length=3):
+        """Most frequent document words, for empty-query suggestions.
+
+        Ranked by document frequency then alphabetically. Short glue
+        words are filtered by min_length so the list reads like topics,
+        not like `hai` / `me` / `wo` on repeat.
+        """
+        if limit < 1:
+            raise ValueError("limit>=1")
+        terms = [(word, count) for word, count in self.document_vocab.items()
+                 if len(word) >= min_length]
+        terms.sort(key=lambda item: (-item[1], item[0]))
+        return [{"term": word, "document_frequency": count}
+                for word, count in terms[:limit]]
     def lattice_for_query(self, query):
         """Variant lattice per query term, as searched.
 
@@ -254,6 +455,29 @@ class BM25Index:
             })
             if len(results)>=k: break
         return results
+
+    def search_with_suggestions(self, query, k=10):
+        """Search, and rescue a weak query with its corrected form.
+
+        Returns the original explained results, the suggestion info,
+        and corrected results only when the correction changed the
+        query and the original search was empty or partial. A query
+        that already matches fully is never second-guessed.
+        """
+        results = self.search_explain(query, k)
+        info = self.suggest_query(query)
+        weak = not results or max(r["coverage"] for r in results) < 1.0
+        corrected_results = []
+        if info["changed"] and weak:
+            corrected_results = self.search_explain(info["corrected_query"], k)
+        return {
+            "query": query,
+            "results": results,
+            "suggestions": info,
+            "corrected_query": info["corrected_query"],
+            "corrected_results": corrected_results,
+            "rescued": bool(corrected_results) and not results,
+        }
 
 class QueryVariantIndex(BM25Index):
     """Plain index, lattice only at query time: blow-up = 1 by construction."""

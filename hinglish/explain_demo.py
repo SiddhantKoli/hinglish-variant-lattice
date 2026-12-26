@@ -8,6 +8,7 @@ Examples:
     python3 explain_demo.py --query "gana acha hai"
     python3 explain_demo.py --query "nahi aya" --doc "wo nhi aya" --doc "thi bhai"
     python3 explain_demo.py --query "barish chata" --json
+    python3 explain_demo.py --query "barish chata" --mode plain --suggest
 """
 import argparse
 import csv
@@ -53,6 +54,26 @@ def format_results(query, results):
                 f'  p={match["probability"]:.2f} idf={match["idf"]:.3f}'
                 f' tf={match["tf"]:.2f} +{match["score"]:.4f}'
             )
+    return "\n".join(lines)
+
+
+def format_suggestions(info):
+    """Readable did-you-mean lines for the demo's --suggest flag."""
+    lines = []
+    for term in info["terms"]:
+        if term.get("segmentation"):
+            lines.append(f'joined words in "{term["query_term"]}": '
+                         f'{" ".join(term["segmentation"])}')
+            continue
+        if term["in_documents"] or not term["suggestions"]:
+            continue
+        shown = ", ".join(
+            f'{s["term"]} (distance {s["distance"]}, '
+            f'p={s["lattice_probability"]:.2f})'
+            for s in term["suggestions"])
+        lines.append(f'did you mean for "{term["query_term"]}": {shown}')
+    if info["changed"]:
+        lines.append(f'corrected query: "{info["corrected_query"]}"')
     return "\n".join(lines)
 
 
@@ -103,6 +124,16 @@ def build_parser():
     parser.add_argument("--min-coverage", type=float, default=0.0,
                         help="only show docs matching at least this "
                              "fraction of query terms (0-1)")
+    parser.add_argument("--suggest", action="store_true",
+                        help="show did-you-mean spellings and, when the "
+                             "search is weak, results for the corrected query")
+    parser.add_argument("--related", metavar="TERM",
+                        help="show document words that co-occur with TERM")
+    parser.add_argument("--popular", action="store_true",
+                        help="show most frequent document words and exit")
+    parser.add_argument("--complete", metavar="PREFIX",
+                        help="autocomplete a half-typed term from "
+                             "document words and exit")
     parser.add_argument("--show-lattice", action="store_true",
                         help="print the variant lattice searched per term")
     parser.add_argument("--stats", action="store_true",
@@ -122,17 +153,34 @@ def main():
     if not 0.0 <= args.min_coverage <= 1.0:
         parser.error("--min-coverage must be between 0 and 1")
     docs = args.docs or SAMPLE_DOCS
+    if args.complete:
+        learned = learned_map = None
+        if args.learned:
+            learned, learned_map = load_learned(args.learned)
+        index = build_index(docs, args.mode, args.budget, args.gamma,
+                            learned, learned_map)
+        for completion in index.complete_prefix(args.complete):
+            print(f'{completion["term"]} '
+                  f'({completion["document_frequency"]}x in documents)')
+        return
     learned = learned_map = None
     if args.learned:
         learned, learned_map = load_learned(args.learned)
     index = build_index(docs, args.mode, args.budget, args.gamma,
                         learned, learned_map)
+    if args.popular:
+        for item in index.popular_terms():
+            print(f'{item["term"]} ({item["document_frequency"]}x)')
+        return
     results = index.search_explain(args.query, args.k, args.min_coverage)
+    suggestion_info = index.suggest_query(args.query) if args.suggest else None
     lattice = index.lattice_for_query(args.query)
     if args.csv:
         print(format_csv(results))
     elif args.json:
         payload = {"query": args.query, "results": results}
+        if suggestion_info is not None:
+            payload["suggestions"] = suggestion_info
         if args.show_lattice:
             payload["lattice"] = {
                 term: [[v, p] for v, p in variants]
@@ -152,6 +200,21 @@ def main():
                 shown = ", ".join(f"{v} ({p:.2f})" for v, p in variants)
                 print(f"lattice {term}: {shown}")
         print(format_results(args.query, results))
+        if args.related:
+            related = index.related_terms(args.related)
+            shown = ", ".join(f'{r["term"]} ({r["score"]:.2f})'
+                              for r in related)
+            print(f'related to "{args.related}": {shown or "nothing"}')
+        if suggestion_info is not None:
+            shown = format_suggestions(suggestion_info)
+            if shown:
+                print(shown)
+            weak = not results or max(r["coverage"] for r in results) < 1.0
+            if suggestion_info["changed"] and weak:
+                corrected = index.search_explain(
+                    suggestion_info["corrected_query"], args.k)
+                print(format_results(suggestion_info["corrected_query"],
+                                     corrected))
 
 
 if __name__ == "__main__":

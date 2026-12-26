@@ -167,3 +167,46 @@ More of the same toolbox (also 2026-12-25):
     python3 explain_demo.py --query "nahi aaya" \
         --learned results/learned_variants.json --show-lattice --stats
     python3 explain_demo.py --query "gana acha" --csv
+
+## Did-you-mean suggestions (2026-12-26)
+
+When a query word does not occur in the documents at all, the index can
+now suggest real document spellings instead of just missing:
+`index.suggest_terms("gana")` ranks candidates that actually occur in
+the documents by lattice probability plus edit distance, so a known
+Hinglish respelling (`gana -> gaana`, p=0.90) beats a merely close
+word. `index.suggest_query("barish chata")` leaves words that already
+occur alone, replaces missing ones with their top suggestion, and
+keeps a word as typed when nothing is close — it never invents a
+different search silently. `index.search_with_suggestions(query)`
+returns the original explained results plus corrected results only
+when the original search was empty or partial; a fully matching query
+is never second-guessed.
+
+    python3 explain_demo.py --query "barish chata" --mode plain --suggest
+
+Plain mode misses both words, suggests `baarish` / `chhata`, and shows
+the corrected search finding the document. Suggestions are a
+debugging and UX layer only — they do not change ranking, the
+evaluation protocol, or any paper numbers.
+Autocomplete uses the same real-word rule: `index.complete_prefix("ba")`
+returns document words starting with the prefix, most frequent first,
+and `python3 explain_demo.py --complete ba` prints them. `index.stats()`
+also reports `document_vocab`, the distinct words actually in the
+documents, next to the expanded index vocab.
+
+Suggestion layer, second half (2026-12-26):
+
+- Suggestions also use a coarse Hinglish phonetic key
+  (`phonetic_key`: gaana/gana, baarish/barish collide), exposed as
+  `same_phonetic_key` on each suggestion.
+- `segment_token("nahiaya")` splits joined query tokens into real
+  document words by dynamic programming; `suggest_query` uses it, so
+  the corrected query becomes `nahi aya`. Joined words were a named
+  failure pattern in FAILURES.md.
+- `related_terms(word)` ranks co-occurring document words;
+  `popular_terms()` lists frequent document words for empty queries.
+- Demo flags: `--related TERM`, `--popular`.
+- `python3 evaluate_suggestions.py` measures suggestion accuracy@1/@3
+  on lattice respellings of document words. Sanity check only: the
+  respellings come from the same rule families, not real user typos.

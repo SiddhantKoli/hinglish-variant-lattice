@@ -23,3 +23,9 @@ Patterns: rare/merged tokens (e.g. joined words), variants absent
 from train dictionary, and short-token collisions. Aksharantar-only
 ablation (0.037) shows transliteration lexicon alone does not cover
 chat spelling; COMI chat normalization is the main signal.
+
+Update 2026-12-26: joined tokens now have a help layer.
+`segment_token` splits a joined query term into document words and
+`suggest_query` offers the split as the corrected query. This does
+not change the evaluation numbers above; it only rescues the query
+at search time when the parts exist in the documents.

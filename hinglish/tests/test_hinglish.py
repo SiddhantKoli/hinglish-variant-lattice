@@ -187,3 +187,149 @@ def test_explain_demo_csv():
     rows = format_csv(index.search_explain("gana zzz", 1)).splitlines()
     assert rows[0].startswith("rank,doc_id,score,coverage")
     assert "gana->gaana" in rows[1] and rows[1].endswith("zzz")
+
+
+def test_edit_distance():
+    from hinglish_search import edit_distance
+    assert edit_distance("gana", "gana") == 0
+    assert edit_distance("gana", "gaana") == 1
+    assert edit_distance("barish", "baarish") == 1
+    assert edit_distance("nhi", "nahi") == 1
+    assert edit_distance("", "hai") == 3
+
+
+def test_suggest_terms_prefers_known_respelling():
+    index = BM25Index(["gaana accha hai", "gana bajana hai"], "variant", 4)
+    suggestions = index.suggest_terms("gana")
+    assert suggestions[0]["term"] == "gaana"
+    assert suggestions[0]["distance"] == 1
+    assert suggestions[0]["lattice_probability"] == 0.9
+
+
+def test_suggest_terms_only_real_document_words():
+    index = BM25Index(["baarish me chhata lena"], "variant", 4)
+    terms = [s["term"] for s in index.suggest_terms("barish", limit=5)]
+    assert terms[0] == "baarish"
+    assert "barish" not in terms  # never suggests the typed word itself
+
+
+def test_suggest_query_corrects_only_missing_terms():
+    index = BM25Index(["gaana accha hai", "baarish chhata"], "variant", 4)
+    info = index.suggest_query("gana accha")
+    assert info["corrected_query"] == "gaana accha"
+    assert info["changed"] is True
+    by_term = {t["query_term"]: t for t in info["terms"]}
+    assert by_term["accha"]["in_documents"] is True
+    assert by_term["gana"]["suggestions"][0]["term"] == "gaana"
+
+
+def test_suggest_query_keeps_unknown_word_as_typed():
+    index = BM25Index(["gaana hai"], "variant", 4)
+    info = index.suggest_query("zzzqqq")
+    assert info["corrected_query"] == "zzzqqq"
+    assert info["changed"] is False
+
+
+def test_search_with_suggestions_rescues_plain_mode_miss():
+    index = BM25Index(["baarish me chhata lena", "gaana hai"], "plain")
+    out = index.search_with_suggestions("barish chata")
+    assert out["results"] == []
+    assert out["corrected_query"] == "baarish chhata"
+    assert out["rescued"] is True
+    assert out["corrected_results"][0]["doc_id"] == 0
+
+
+def test_search_with_suggestions_leaves_good_query_alone():
+    index = BM25Index(["gaana accha hai"], "variant", 4)
+    out = index.search_with_suggestions("gaana accha")
+    assert out["corrected_results"] == []
+    assert out["rescued"] is False
+    assert out["results"][0]["coverage"] == 1.0
+
+
+def test_suggest_terms_validation_and_limit():
+    index = BM25Index(["gaana hai", "gaanaa hai", "ganaa hai"], "variant", 4)
+    assert len(index.suggest_terms("gana", limit=1)) == 1
+    for kwargs in ({"limit": 0}, {"max_distance": -1}):
+        try:
+            index.suggest_terms("gana", **kwargs)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"should reject {kwargs}")
+
+
+def test_format_suggestions_shows_correction():
+    from explain_demo import build_index, format_suggestions
+    index = build_index(["baarish me chhata lena"], "plain", 4, 1.0)
+    text = format_suggestions(index.suggest_query("barish chata"))
+    assert 'did you mean for "barish": baarish' in text
+    assert 'corrected query: "baarish chhata"' in text
+
+
+def test_explain_demo_suggest_flag_parses():
+    from explain_demo import build_parser
+    args = build_parser().parse_args(["--query", "barish", "--suggest"])
+    assert args.suggest is True
+
+
+def test_complete_prefix_ranks_by_frequency():
+    index = BM25Index(["gaana hai", "gaana suna", "ganaa hai"], "variant", 4)
+    completions = index.complete_prefix("ga")
+    assert [c["term"] for c in completions] == ["gaana", "ganaa"]
+    assert completions[0]["document_frequency"] == 2
+    assert index.complete_prefix("zzz") == []
+
+
+def test_stats_reports_document_vocab():
+    index = BM25Index(["gaana accha hai", "gaana suna"], "variant", 4)
+    assert index.stats()["document_vocab"] == 4
+
+
+def test_explain_demo_complete_flag_parses():
+    from explain_demo import build_parser
+    args = build_parser().parse_args(["--complete", "ga"])
+    assert args.complete == "ga"
+
+
+def test_phonetic_key_collides_respellings():
+    from hinglish_search import phonetic_key
+    assert phonetic_key("gaana") == phonetic_key("gana")
+    assert phonetic_key("baarish") == phonetic_key("barish")
+    assert phonetic_key("chhata") == phonetic_key("chata")
+    index = BM25Index(["gaana hai", "ghar hai"], "plain")
+    top = index.suggest_terms("gana", limit=1)[0]
+    assert top["term"] == "gaana" and top["same_phonetic_key"]
+
+
+def test_segment_joined_token():
+    index = BM25Index(["nahi aya wo", "gaana accha hai"], "plain")
+    assert index.segment_token("nahiaya") == ["nahi", "aya"]
+    assert index.segment_token("gaana") == []
+    assert index.segment_token("zzzzqq") == []
+    info = index.suggest_query("nahiaya")
+    assert info["corrected_query"] == "nahi aya" and info["changed"]
+    assert info["terms"][0]["segmentation"] == ["nahi", "aya"]
+
+
+def test_related_and_popular_terms():
+    index = BM25Index(["gaana accha hai", "gaana sunao", "baarish hai"],
+                      "plain")
+    related = index.related_terms("gaana")
+    assert related and related[0]["term"] in ("accha", "sunao")
+    assert all(r["term"] != "gaana" for r in related)
+    assert index.related_terms("zzzz") == []
+    popular = index.popular_terms(limit=2)
+    assert popular[0]["term"] == "gaana"
+    assert all(len(p["term"]) >= 3 for p in popular)
+
+
+def test_evaluate_suggestions_report():
+    from evaluate_suggestions import evaluate, respelling_cases
+    index = BM25Index(["gaana accha hai", "baarish chhata lena"], "plain")
+    cases = respelling_cases(index)
+    assert cases and all(typed not in index.document_vocab
+                         for typed, _original in cases)
+    report = evaluate(index)
+    assert report["cases"] == len(cases)
+    assert 0.0 <= report["accuracy_at_1"] <= report["accuracy_at_3"] <= 1.0
