@@ -150,6 +150,7 @@ class BM25Index:
             "blowup": (self.index_terms/self.base_postings
                        if self.base_postings else 1.0),
             "avg_doc_len": self.avgdl,
+            "document_vocab": len(self.document_vocab),
         }
     def _idf(self,term):
         df=self.df.get(term,0); return math.log(1+(self.N-df+0.5)/(df+0.5)) if df else 0.0

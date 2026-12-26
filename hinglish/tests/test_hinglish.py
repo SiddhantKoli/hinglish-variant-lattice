@@ -279,3 +279,8 @@ def test_complete_prefix_ranks_by_frequency():
     assert [c["term"] for c in completions] == ["gaana", "ganaa"]
     assert completions[0]["document_frequency"] == 2
     assert index.complete_prefix("zzz") == []
+
+
+def test_stats_reports_document_vocab():
+    index = BM25Index(["gaana accha hai", "gaana suna"], "variant", 4)
+    assert index.stats()["document_vocab"] == 4
