@@ -189,3 +189,8 @@ Plain mode misses both words, suggests `baarish` / `chhata`, and shows
 the corrected search finding the document. Suggestions are a
 debugging and UX layer only — they do not change ranking, the
 evaluation protocol, or any paper numbers.
+Autocomplete uses the same real-word rule: `index.complete_prefix("ba")`
+returns document words starting with the prefix, most frequent first,
+and `python3 explain_demo.py --complete ba` prints them. `index.stats()`
+also reports `document_vocab`, the distinct words actually in the
+documents, next to the expanded index vocab.
