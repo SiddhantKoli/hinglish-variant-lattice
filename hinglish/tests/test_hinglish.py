@@ -271,3 +271,11 @@ def test_explain_demo_suggest_flag_parses():
     from explain_demo import build_parser
     args = build_parser().parse_args(["--query", "barish", "--suggest"])
     assert args.suggest is True
+
+
+def test_complete_prefix_ranks_by_frequency():
+    index = BM25Index(["gaana hai", "gaana suna", "ganaa hai"], "variant", 4)
+    completions = index.complete_prefix("ga")
+    assert [c["term"] for c in completions] == ["gaana", "ganaa"]
+    assert completions[0]["document_frequency"] == 2
+    assert index.complete_prefix("zzz") == []

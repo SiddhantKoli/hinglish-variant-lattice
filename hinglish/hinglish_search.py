@@ -268,6 +268,22 @@ class BM25Index:
             "corrected_query": corrected_query,
             "changed": corrected_query != " ".join(tokenize(query)),
         }
+    def complete_prefix(self, prefix, limit=5):
+        """Autocomplete a half-typed term from real document words.
+
+        Ranked by how often the word occurs in the documents, then
+        alphabetically, so the completion a user most likely wants
+        comes first and equal cases stay deterministic.
+        """
+        if limit < 1:
+            raise ValueError("limit>=1")
+        prefix = prefix.lower()
+        matches = [(word, count) for word, count
+                   in self.document_vocab.items()
+                   if word.startswith(prefix) and word != prefix]
+        matches.sort(key=lambda item: (-item[1], item[0]))
+        return [{"term": word, "document_frequency": count}
+                for word, count in matches[:limit]]
     def lattice_for_query(self, query):
         """Variant lattice per query term, as searched.
 
