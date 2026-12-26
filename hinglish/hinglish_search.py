@@ -307,12 +307,20 @@ class BM25Index:
         for word in tokenize(query):
             if word in self.document_vocab:
                 terms.append({"query_term": word, "in_documents": True,
-                              "suggestions": []})
+                              "suggestions": [], "segmentation": []})
                 corrected.append(word)
+                continue
+            segmentation = self.segment_token(word)
+            if segmentation:
+                terms.append({"query_term": word, "in_documents": False,
+                              "suggestions": [],
+                              "segmentation": segmentation})
+                corrected.extend(segmentation)
                 continue
             suggestions = self.suggest_terms(word, limit=limit)
             terms.append({"query_term": word, "in_documents": False,
-                          "suggestions": suggestions})
+                          "suggestions": suggestions,
+                          "segmentation": []})
             corrected.append(suggestions[0]["term"] if suggestions else word)
         corrected_query = " ".join(corrected)
         return {
