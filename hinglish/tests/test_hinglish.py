@@ -245,3 +245,15 @@ def test_search_with_suggestions_leaves_good_query_alone():
     assert out["corrected_results"] == []
     assert out["rescued"] is False
     assert out["results"][0]["coverage"] == 1.0
+
+
+def test_suggest_terms_validation_and_limit():
+    index = BM25Index(["gaana hai", "gaanaa hai", "ganaa hai"], "variant", 4)
+    assert len(index.suggest_terms("gana", limit=1)) == 1
+    for kwargs in ({"limit": 0}, {"max_distance": -1}):
+        try:
+            index.suggest_terms("gana", **kwargs)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"should reject {kwargs}")
