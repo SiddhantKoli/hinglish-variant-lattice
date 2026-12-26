@@ -134,6 +134,7 @@ class BM25Index:
             for v,c in Counter(toks).items():
                 self.df[v]+=1; self.postings[v][i]=c
         self.N=len(docs); self.avgdl=total/max(1,self.N)
+        self.document_vocab=Counter(t for toks in self.doc_tokens for t in toks)
         self.index_terms=sum(len(v) for v in self.postings.values())
         self.vocab=len(self.postings)
     def stats(self):
@@ -205,6 +206,41 @@ class BM25Index:
             ranked.append((doc_id,sum(m["score"] for m in matches),matches))
         ranked.sort(key=lambda item:(-item[1],item[0]))
         return ranked
+    def suggest_terms(self, word, limit=3, max_distance=2):
+        """Did-you-mean spellings for one term, from real document words.
+
+        Candidates must be words that actually occur in the documents,
+        never invented lattice forms. Ranking mixes the lattice
+        probability p(candidate|word) with edit distance, so a known
+        Hinglish respelling (gana -> gaana) beats a merely close word.
+        Each suggestion keeps its distance, lattice probability and
+        document frequency visible, like the explain trace does.
+        """
+        if limit < 1:
+            raise ValueError("limit>=1")
+        if max_distance < 0:
+            raise ValueError("max_distance>=0")
+        word = word.lower()
+        lattice = dict(variant_lattice(word, max(self.budget, 8),
+                                        self.learned, self.source))
+        suggestions = []
+        for candidate, frequency in self.document_vocab.items():
+            if candidate == word:
+                continue
+            distance = edit_distance(word, candidate)
+            probability = lattice.get(candidate, 0.0)
+            if distance > max_distance and not probability:
+                continue
+            suggestions.append({
+                "term": candidate,
+                "distance": distance,
+                "lattice_probability": probability,
+                "document_frequency": frequency,
+                "score": probability + 1.0 / (1 + distance),
+            })
+        suggestions.sort(key=lambda item: (-item["score"], item["distance"],
+                                          item["term"]))
+        return suggestions[:limit]
     def lattice_for_query(self, query):
         """Variant lattice per query term, as searched.
 

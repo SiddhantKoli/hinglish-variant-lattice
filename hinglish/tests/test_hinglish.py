@@ -196,3 +196,18 @@ def test_edit_distance():
     assert edit_distance("barish", "baarish") == 1
     assert edit_distance("nhi", "nahi") == 1
     assert edit_distance("", "hai") == 3
+
+
+def test_suggest_terms_prefers_known_respelling():
+    index = BM25Index(["gaana accha hai", "gana bajana hai"], "variant", 4)
+    suggestions = index.suggest_terms("gana")
+    assert suggestions[0]["term"] == "gaana"
+    assert suggestions[0]["distance"] == 1
+    assert suggestions[0]["lattice_probability"] == 0.9
+
+
+def test_suggest_terms_only_real_document_words():
+    index = BM25Index(["baarish me chhata lena"], "variant", 4)
+    terms = [s["term"] for s in index.suggest_terms("barish", limit=5)]
+    assert terms[0] == "baarish"
+    assert "barish" not in terms  # never suggests the typed word itself
