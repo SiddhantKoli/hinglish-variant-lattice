@@ -8,6 +8,7 @@ Examples:
     python3 explain_demo.py --query "gana acha hai"
     python3 explain_demo.py --query "nahi aya" --doc "wo nhi aya" --doc "thi bhai"
     python3 explain_demo.py --query "barish chata" --json
+    python3 explain_demo.py --query "barish chata" --mode plain --suggest
 """
 import argparse
 import csv
@@ -119,6 +120,9 @@ def build_parser():
     parser.add_argument("--min-coverage", type=float, default=0.0,
                         help="only show docs matching at least this "
                              "fraction of query terms (0-1)")
+    parser.add_argument("--suggest", action="store_true",
+                        help="show did-you-mean spellings and, when the "
+                             "search is weak, results for the corrected query")
     parser.add_argument("--show-lattice", action="store_true",
                         help="print the variant lattice searched per term")
     parser.add_argument("--stats", action="store_true",
@@ -144,11 +148,14 @@ def main():
     index = build_index(docs, args.mode, args.budget, args.gamma,
                         learned, learned_map)
     results = index.search_explain(args.query, args.k, args.min_coverage)
+    suggestion_info = index.suggest_query(args.query) if args.suggest else None
     lattice = index.lattice_for_query(args.query)
     if args.csv:
         print(format_csv(results))
     elif args.json:
         payload = {"query": args.query, "results": results}
+        if suggestion_info is not None:
+            payload["suggestions"] = suggestion_info
         if args.show_lattice:
             payload["lattice"] = {
                 term: [[v, p] for v, p in variants]
@@ -168,6 +175,16 @@ def main():
                 shown = ", ".join(f"{v} ({p:.2f})" for v, p in variants)
                 print(f"lattice {term}: {shown}")
         print(format_results(args.query, results))
+        if suggestion_info is not None:
+            shown = format_suggestions(suggestion_info)
+            if shown:
+                print(shown)
+            weak = not results or max(r["coverage"] for r in results) < 1.0
+            if suggestion_info["changed"] and weak:
+                corrected = index.search_explain(
+                    suggestion_info["corrected_query"], args.k)
+                print(format_results(suggestion_info["corrected_query"],
+                                     corrected))
 
 
 if __name__ == "__main__":

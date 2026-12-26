@@ -265,3 +265,9 @@ def test_format_suggestions_shows_correction():
     text = format_suggestions(index.suggest_query("barish chata"))
     assert 'did you mean for "barish": baarish' in text
     assert 'corrected query: "baarish chhata"' in text
+
+
+def test_explain_demo_suggest_flag_parses():
+    from explain_demo import build_parser
+    args = build_parser().parse_args(["--query", "barish", "--suggest"])
+    assert args.suggest is True
