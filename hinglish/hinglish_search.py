@@ -12,6 +12,23 @@ CANON = {"nahin":"nahi","nhi":"nahi","nai":"nahi","acha":"accha","barish":"baari
 
 def tokenize(text): return TOKEN_RE.findall(text.lower())
 
+def edit_distance(a, b):
+    """Levenshtein distance between two tokens (insert/delete/substitute).
+
+    Used only to rank spelling suggestions; the lattice probabilities
+    stay the ranking signal for search itself.
+    """
+    if a == b:
+        return 0
+    previous = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        current = [i]
+        for j, cb in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1,
+                               previous[j - 1] + (ca != cb)))
+        previous = current
+    return previous[-1]
+
 def _variants_raw(w):
     out={}
     def add(v,p):

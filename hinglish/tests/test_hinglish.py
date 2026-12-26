@@ -187,3 +187,12 @@ def test_explain_demo_csv():
     rows = format_csv(index.search_explain("gana zzz", 1)).splitlines()
     assert rows[0].startswith("rank,doc_id,score,coverage")
     assert "gana->gaana" in rows[1] and rows[1].endswith("zzz")
+
+
+def test_edit_distance():
+    from hinglish_search import edit_distance
+    assert edit_distance("gana", "gana") == 0
+    assert edit_distance("gana", "gaana") == 1
+    assert edit_distance("barish", "baarish") == 1
+    assert edit_distance("nhi", "nahi") == 1
+    assert edit_distance("", "hai") == 3
