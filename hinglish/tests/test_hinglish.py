@@ -284,3 +284,9 @@ def test_complete_prefix_ranks_by_frequency():
 def test_stats_reports_document_vocab():
     index = BM25Index(["gaana accha hai", "gaana suna"], "variant", 4)
     assert index.stats()["document_vocab"] == 4
+
+
+def test_explain_demo_complete_flag_parses():
+    from explain_demo import build_parser
+    args = build_parser().parse_args(["--complete", "ga"])
+    assert args.complete == "ga"

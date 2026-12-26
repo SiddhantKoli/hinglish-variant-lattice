@@ -123,6 +123,9 @@ def build_parser():
     parser.add_argument("--suggest", action="store_true",
                         help="show did-you-mean spellings and, when the "
                              "search is weak, results for the corrected query")
+    parser.add_argument("--complete", metavar="PREFIX",
+                        help="autocomplete a half-typed term from "
+                             "document words and exit")
     parser.add_argument("--show-lattice", action="store_true",
                         help="print the variant lattice searched per term")
     parser.add_argument("--stats", action="store_true",
@@ -142,6 +145,16 @@ def main():
     if not 0.0 <= args.min_coverage <= 1.0:
         parser.error("--min-coverage must be between 0 and 1")
     docs = args.docs or SAMPLE_DOCS
+    if args.complete:
+        learned = learned_map = None
+        if args.learned:
+            learned, learned_map = load_learned(args.learned)
+        index = build_index(docs, args.mode, args.budget, args.gamma,
+                            learned, learned_map)
+        for completion in index.complete_prefix(args.complete):
+            print(f'{completion["term"]} '
+                  f'({completion["document_frequency"]}x in documents)')
+        return
     learned = learned_map = None
     if args.learned:
         learned, learned_map = load_learned(args.learned)
