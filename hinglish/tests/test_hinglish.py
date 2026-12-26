@@ -290,3 +290,46 @@ def test_explain_demo_complete_flag_parses():
     from explain_demo import build_parser
     args = build_parser().parse_args(["--complete", "ga"])
     assert args.complete == "ga"
+
+
+def test_phonetic_key_collides_respellings():
+    from hinglish_search import phonetic_key
+    assert phonetic_key("gaana") == phonetic_key("gana")
+    assert phonetic_key("baarish") == phonetic_key("barish")
+    assert phonetic_key("chhata") == phonetic_key("chata")
+    index = BM25Index(["gaana hai", "ghar hai"], "plain")
+    top = index.suggest_terms("gana", limit=1)[0]
+    assert top["term"] == "gaana" and top["same_phonetic_key"]
+
+
+def test_segment_joined_token():
+    index = BM25Index(["nahi aya wo", "gaana accha hai"], "plain")
+    assert index.segment_token("nahiaya") == ["nahi", "aya"]
+    assert index.segment_token("gaana") == []
+    assert index.segment_token("zzzzqq") == []
+    info = index.suggest_query("nahiaya")
+    assert info["corrected_query"] == "nahi aya" and info["changed"]
+    assert info["terms"][0]["segmentation"] == ["nahi", "aya"]
+
+
+def test_related_and_popular_terms():
+    index = BM25Index(["gaana accha hai", "gaana sunao", "baarish hai"],
+                      "plain")
+    related = index.related_terms("gaana")
+    assert related and related[0]["term"] in ("accha", "sunao")
+    assert all(r["term"] != "gaana" for r in related)
+    assert index.related_terms("zzzz") == []
+    popular = index.popular_terms(limit=2)
+    assert popular[0]["term"] == "gaana"
+    assert all(len(p["term"]) >= 3 for p in popular)
+
+
+def test_evaluate_suggestions_report():
+    from evaluate_suggestions import evaluate, respelling_cases
+    index = BM25Index(["gaana accha hai", "baarish chhata lena"], "plain")
+    cases = respelling_cases(index)
+    assert cases and all(typed not in index.document_vocab
+                         for typed, _original in cases)
+    report = evaluate(index)
+    assert report["cases"] == len(cases)
+    assert 0.0 <= report["accuracy_at_1"] <= report["accuracy_at_3"] <= 1.0
