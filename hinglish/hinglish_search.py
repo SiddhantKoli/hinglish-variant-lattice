@@ -345,6 +345,36 @@ class BM25Index:
         matches.sort(key=lambda item: (-item[1], item[0]))
         return [{"term": word, "document_frequency": count}
                 for word, count in matches[:limit]]
+    def related_terms(self, word, limit=5):
+        """Document words that keep company with `word`.
+
+        Co-occurrence over documents, scored by cosine-style overlap
+        co / sqrt(freq(word) * freq(other)) so a word appearing in
+        every document does not win just by being common. Useful for
+        query expansion ideas and for seeing what a term means in
+        this corpus; it does not change ranking by itself.
+        """
+        if limit < 1:
+            raise ValueError("limit>=1")
+        word = word.lower()
+        containing = [set(toks) for toks in self.doc_tokens if word in toks]
+        if not containing:
+            return []
+        co = Counter()
+        for toks in containing:
+            for other in toks:
+                if other != word:
+                    co[other] += 1
+        related = [{
+            "term": other,
+            "cooccurrence": count,
+            "document_frequency": self.document_vocab[other],
+            "score": count / math.sqrt(len(containing)
+                                       * self.document_vocab[other]),
+        } for other, count in co.items()]
+        related.sort(key=lambda item: (-item["score"],
+                                       -item["cooccurrence"], item["term"]))
+        return related[:limit]
     def lattice_for_query(self, query):
         """Variant lattice per query term, as searched.
 
