@@ -335,6 +335,29 @@ class BM25Index:
             if len(results)>=k: break
         return results
 
+    def search_with_suggestions(self, query, k=10):
+        """Search, and rescue a weak query with its corrected form.
+
+        Returns the original explained results, the suggestion info,
+        and corrected results only when the correction changed the
+        query and the original search was empty or partial. A query
+        that already matches fully is never second-guessed.
+        """
+        results = self.search_explain(query, k)
+        info = self.suggest_query(query)
+        weak = not results or max(r["coverage"] for r in results) < 1.0
+        corrected_results = []
+        if info["changed"] and weak:
+            corrected_results = self.search_explain(info["corrected_query"], k)
+        return {
+            "query": query,
+            "results": results,
+            "suggestions": info,
+            "corrected_query": info["corrected_query"],
+            "corrected_results": corrected_results,
+            "rescued": bool(corrected_results) and not results,
+        }
+
 class QueryVariantIndex(BM25Index):
     """Plain index, lattice only at query time: blow-up = 1 by construction."""
     def __init__(self, docs, budget=4, gamma=1.0, learned=None, source="both"):

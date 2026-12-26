@@ -228,3 +228,20 @@ def test_suggest_query_keeps_unknown_word_as_typed():
     info = index.suggest_query("zzzqqq")
     assert info["corrected_query"] == "zzzqqq"
     assert info["changed"] is False
+
+
+def test_search_with_suggestions_rescues_plain_mode_miss():
+    index = BM25Index(["baarish me chhata lena", "gaana hai"], "plain")
+    out = index.search_with_suggestions("barish chata")
+    assert out["results"] == []
+    assert out["corrected_query"] == "baarish chhata"
+    assert out["rescued"] is True
+    assert out["corrected_results"][0]["doc_id"] == 0
+
+
+def test_search_with_suggestions_leaves_good_query_alone():
+    index = BM25Index(["gaana accha hai"], "variant", 4)
+    out = index.search_with_suggestions("gaana accha")
+    assert out["corrected_results"] == []
+    assert out["rescued"] is False
+    assert out["results"][0]["coverage"] == 1.0
