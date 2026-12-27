@@ -33,3 +33,29 @@ def test_update_keeps_id_and_changes_results():
     assert index.search("nhi aya") == []
 
 
+def test_missing_id_and_bad_text_rejected():
+    index = LiveIndex(DOCS)
+    for call in (lambda: index.remove_document(99),
+                 lambda: index.update_document(99, "x"),
+                 lambda: index.get_document(99)):
+        try:
+            call()
+            raise AssertionError("expected KeyError")
+        except KeyError:
+            pass
+    for bad in ("", "   ", None, 42):
+        try:
+            index.add_document(bad)
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+
+
+def test_explain_uses_stable_ids_after_removal():
+    index = LiveIndex(DOCS)
+    index.remove_document(0)
+    results = index.search_explain("nhi aya")
+    assert results and results[0]["doc_id"] == 2
+    assert results[0]["document"] == DOCS[2]
+
+
