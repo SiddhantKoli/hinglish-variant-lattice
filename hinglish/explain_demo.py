@@ -163,6 +163,36 @@ def build_parser():
     return parser
 
 
+def run_live(args, docs):
+    """Living-index demo: mutate, search, persist, inspect the log."""
+    learned = learned_map = None
+    if args.learned:
+        learned, learned_map = load_learned(args.learned)
+    if args.load:
+        index = LiveIndex.load(args.load)
+        print(f"loaded {len(index)} documents from {args.load}")
+    else:
+        index = LiveIndex(docs, mode=args.mode, budget=args.budget,
+                          gamma=args.gamma, learned=learned,
+                          learned_map=learned_map)
+    for text in args.add_docs or []:
+        print(f"added doc {index.add_document(text)}: {text!r}")
+    for doc_id in args.remove_ids or []:
+        print(f"removed doc {doc_id}: {index.remove_document(doc_id)!r}")
+    results = index.search_explain(args.query, args.k, args.min_coverage)
+    print(format_results(args.query, results))
+    if args.query_stats:
+        stats = index.query_stats()
+        print(f'queries logged: {stats["queries"]}, '
+              f'zero-result: {stats["zero_result_queries"]} '
+              f'({stats["zero_result_rate"]:.0%})')
+        for query in stats["zero_result_list"]:
+            print(f'  no results for: "{query}"')
+    if args.save:
+        index.save(args.save)
+        print(f"saved {len(index)} documents to {args.save}")
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
@@ -170,6 +200,9 @@ def main():
     if not 0.0 <= args.min_coverage <= 1.0:
         parser.error("--min-coverage must be between 0 and 1")
     docs = args.docs or SAMPLE_DOCS
+    if args.live:
+        run_live(args, docs)
+        return
     if args.complete:
         learned = learned_map = None
         if args.learned:
