@@ -1,0 +1,91 @@
+"""A living Hinglish index: add, remove, update, save, load.
+
+The base BM25Index is built once from a fixed list of documents, so
+its document ids are just positions in that list. That is fine for
+evaluation, but a real search box needs documents to arrive and
+leave while ids stay stable, and it needs the whole thing to
+survive a restart.
+
+LiveIndex wraps BM25Index with stable ids:
+
+- add_document / remove_document / update_document, ids never reused
+- search / search_explain returning the stable id, not the position
+- save(path) / LiveIndex.load(path) as plain JSON
+- a query log, so zero-result queries (the ones worth fixing next)
+  are visible instead of silently lost
+
+Honest limit: every mutation rebuilds the underlying BM25Index from
+the current documents. That keeps ranking exactly identical to the
+evaluated code path, at the cost of an O(corpus) rebuild per change.
+Fine for demos and small corpora; a segmented index is future work.
+Ranking and paper numbers are untouched: this is a wrapper.
+"""
+import json
+from collections import Counter
+
+from hinglish_search import BM25Index, QueryVariantIndex
+
+SAVE_VERSION = 1
+MODES = ("plain", "variant", "normalize", "query")
+
+
+def _check_text(text):
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("document text must be a non-empty string")
+    return text
+
+
+class LiveIndex:
+    """BM25Index with stable ids, mutation, persistence, query log."""
+
+    def __init__(self, docs=None, mode="variant", budget=4, gamma=1.0,
+                 learned=None, source="both", learned_map=None):
+        if mode not in MODES:
+            raise ValueError(f"unknown mode: {mode!r}")
+        self.mode = mode
+        self.budget = budget
+        self.gamma = gamma
+        self.learned = learned
+        self.source = source
+        self.learned_map = learned_map
+        self._docs = {}          # stable id -> text, insertion ordered
+        self._next_id = 0
+        self._query_log = []     # {"query", "results", "zero_result"}
+        for doc in docs or []:
+            self._docs[self._next_id] = _check_text(doc)
+            self._next_id += 1
+        self._rebuild()
+
+    # -- internals ---------------------------------------------------
+    def _rebuild(self):
+        self._ids = list(self._docs)            # position -> stable id
+        texts = [self._docs[i] for i in self._ids]
+        if self.mode == "query":
+            self._index = QueryVariantIndex(
+                texts, budget=self.budget, gamma=self.gamma,
+                learned=self.learned, source=self.source)
+        else:
+            self._index = BM25Index(
+                texts, mode=self.mode, budget=self.budget,
+                gamma=self.gamma, learned=self.learned,
+                source=self.source, learned_map=self.learned_map)
+
+    def _stable(self, position):
+        return self._ids[position]
+
+    # -- documents ---------------------------------------------------
+    def __len__(self):
+        return len(self._docs)
+
+    def __contains__(self, doc_id):
+        return doc_id in self._docs
+
+    def documents(self):
+        """[(stable_id, text), ...] in insertion order."""
+        return list(self._docs.items())
+
+    def get_document(self, doc_id):
+        if doc_id not in self._docs:
+            raise KeyError(f"no document with id {doc_id}")
+        return self._docs[doc_id]
+
