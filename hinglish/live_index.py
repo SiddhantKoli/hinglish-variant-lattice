@@ -214,3 +214,34 @@ class LiveIndex:
         return path
 
     @classmethod
+    def load(cls, path):
+        """Rebuild a LiveIndex saved with save(). Ids stay stable."""
+        with open(path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+        if payload.get("version") != SAVE_VERSION:
+            raise ValueError(
+                f"unsupported save version: {payload.get('version')!r}")
+        config = payload.get("config", {})
+        # Learned variants save as lists; restore (variant, p) tuples.
+        learned = config.get("learned")
+        if learned:
+            learned = {word: [(v, p) for v, p in pairs]
+                       for word, pairs in learned.items()}
+        index = cls(mode=config.get("mode", "variant"),
+                    budget=config.get("budget", 4),
+                    gamma=config.get("gamma", 1.0),
+                    learned=learned,
+                    source=config.get("source", "both"),
+                    learned_map=config.get("learned_map"))
+        seen = set()
+        for entry in payload.get("documents", []):
+            doc_id = entry["id"]
+            if doc_id in seen:
+                raise ValueError(f"duplicate document id in save: {doc_id}")
+            seen.add(doc_id)
+            index._docs[doc_id] = _check_text(entry["text"])
+        index._next_id = max(payload.get("next_id", 0),
+                             (max(seen) + 1) if seen else 0)
+        index._query_log = [dict(e) for e in payload.get("query_log", [])]
+        index._rebuild()
+        return index
