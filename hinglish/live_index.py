@@ -157,3 +157,32 @@ class LiveIndex:
         return out
 
     # -- query log ---------------------------------------------------
+    def query_log(self):
+        return [dict(entry) for entry in self._query_log]
+
+    def clear_query_log(self):
+        self._query_log = []
+
+    def query_stats(self):
+        """Totals plus the zero-result queries worth fixing next."""
+        total = len(self._query_log)
+        zero = [e["query"] for e in self._query_log if e["zero_result"]]
+        counts = Counter(e["query"] for e in self._query_log)
+        return {
+            "queries": total,
+            "zero_result_queries": len(zero),
+            "zero_result_rate": (len(zero) / total) if total else 0.0,
+            "zero_result_list": sorted(set(zero)),
+            "top_queries": counts.most_common(5),
+        }
+
+    def stats(self):
+        out = self._index.stats()
+        out.update({
+            "live_documents": len(self._docs),
+            "next_id": self._next_id,
+            "queries_logged": len(self._query_log),
+        })
+        return out
+
+    # -- persistence -------------------------------------------------
