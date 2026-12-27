@@ -125,3 +125,25 @@ class LiveIndex:
         return doc_id
 
     # -- search ------------------------------------------------------
+    def _log(self, query, result_count):
+        self._query_log.append({
+            "query": query,
+            "results": result_count,
+            "zero_result": result_count == 0,
+        })
+
+    def search(self, query, k=10, min_coverage=0.0):
+        """Stable ids of the top-k matches, best first."""
+        positions = self._index.search(query, k, min_coverage)
+        ids = [self._stable(p) for p in positions]
+        self._log(query, len(ids))
+        return ids
+
+    def search_explain(self, query, k=10, min_coverage=0.0):
+        """Explained results with doc_id remapped to the stable id."""
+        results = self._index.search_explain(query, k, min_coverage)
+        for result in results:
+            result["doc_id"] = self._stable(result["doc_id"])
+        self._log(query, len(results))
+        return results
+
