@@ -108,3 +108,20 @@ class LiveIndex:
             self._rebuild()
         return ids
 
+    def remove_document(self, doc_id):
+        """Remove a document. Its id is never reused."""
+        if doc_id not in self._docs:
+            raise KeyError(f"no document with id {doc_id}")
+        removed = self._docs.pop(doc_id)
+        self._rebuild()
+        return removed
+
+    def update_document(self, doc_id, text):
+        """Replace a document's text, keeping its stable id."""
+        if doc_id not in self._docs:
+            raise KeyError(f"no document with id {doc_id}")
+        self._docs[doc_id] = _check_text(text)
+        self._rebuild()
+        return doc_id
+
+    # -- search ------------------------------------------------------
