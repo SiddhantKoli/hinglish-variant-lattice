@@ -89,3 +89,22 @@ class LiveIndex:
             raise KeyError(f"no document with id {doc_id}")
         return self._docs[doc_id]
 
+    def add_document(self, text):
+        """Add one document; returns its new stable id."""
+        doc_id = self._next_id
+        self._docs[doc_id] = _check_text(text)
+        self._next_id += 1
+        self._rebuild()
+        return doc_id
+
+    def add_documents(self, texts):
+        """Add many documents with one rebuild; returns their ids."""
+        ids = []
+        for text in texts:
+            ids.append(self._next_id)
+            self._docs[self._next_id] = _check_text(text)
+            self._next_id += 1
+        if ids:
+            self._rebuild()
+        return ids
+
