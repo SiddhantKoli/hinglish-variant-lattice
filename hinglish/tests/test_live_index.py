@@ -59,3 +59,32 @@ def test_explain_uses_stable_ids_after_removal():
     assert results[0]["document"] == DOCS[2]
 
 
+def test_save_load_round_trip():
+    index = LiveIndex(DOCS, mode="variant", budget=4)
+    index.remove_document(1)
+    index.add_document("kal school jana hai")
+    index.search("gaana")
+    index.search("zzzzqqqq")
+    path = os.path.join(tempfile.mkdtemp(), "live.json")
+    index.save(path)
+    loaded = LiveIndex.load(path)
+    assert loaded.documents() == index.documents()
+    assert loaded.search("gaana accha", 1) == [0]
+    assert loaded.add_document("naya document hai") == 4
+    assert loaded.query_stats()["queries"] >= 2
+
+
+def test_query_stats_zero_results():
+    index = LiveIndex(DOCS)
+    index.search("gaana")
+    index.search("zzzzqqqq")
+    index.search("zzzzqqqq")
+    stats = index.query_stats()
+    assert stats["queries"] == 3
+    assert stats["zero_result_queries"] == 2
+    assert stats["zero_result_list"] == ["zzzzqqqq"]
+    assert abs(stats["zero_result_rate"] - 2 / 3) < 1e-9
+    index.clear_query_log()
+    assert index.query_stats()["queries"] == 0
+
+
