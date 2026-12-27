@@ -147,3 +147,13 @@ class LiveIndex:
         self._log(query, len(results))
         return results
 
+    def search_with_suggestions(self, query, k=10):
+        """Did-you-mean rescue, with stable ids throughout."""
+        out = self._index.search_with_suggestions(query, k)
+        for key in ("results", "corrected_results"):
+            for result in out[key]:
+                result["doc_id"] = self._stable(result["doc_id"])
+        self._log(query, len(out["results"]) or len(out["corrected_results"]))
+        return out
+
+    # -- query log ---------------------------------------------------
