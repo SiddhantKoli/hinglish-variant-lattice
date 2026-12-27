@@ -186,3 +186,31 @@ class LiveIndex:
         return out
 
     # -- persistence -------------------------------------------------
+    def save(self, path):
+        """Write documents, config and query log as plain JSON."""
+        payload = {
+            "version": SAVE_VERSION,
+            "config": {
+                "mode": self.mode,
+                "budget": self.budget,
+                "gamma": self.gamma,
+                "source": self.source,
+                "learned": self.learned,
+                "learned_map": self.learned_map,
+            },
+            "next_id": self._next_id,
+            "documents": [{"id": i, "text": t}
+                          for i, t in self._docs.items()],
+            "query_log": self._query_log,
+        }
+        try:
+            text = json.dumps(payload, ensure_ascii=False, indent=2)
+        except TypeError as exc:
+            raise ValueError(
+                "learned/learned_map must be JSON-serialisable to save"
+            ) from exc
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    @classmethod
