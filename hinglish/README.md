@@ -210,3 +210,22 @@ Suggestion layer, second half (2026-12-26):
 - `python3 evaluate_suggestions.py` measures suggestion accuracy@1/@3
   on lattice respellings of document words. Sanity check only: the
   respellings come from the same rule families, not real user typos.
+
+## Living index (2026-12-27)
+
+`live_index.LiveIndex` wraps the evaluated index for real use:
+documents can be added, removed and updated while their ids stay
+stable (a removed id is never reused), the whole index saves to and
+loads from plain JSON, and every search is logged so zero-result
+queries — the ones worth fixing next — are visible in
+`query_stats()` instead of silently lost.
+
+    python3 explain_demo.py --live --query "gana acha" \
+        --add-doc "kal school jana hai" --remove-id 1 \
+        --query-stats --save live.json
+    python3 explain_demo.py --live --load live.json --query "school jana"
+
+Honest limit: each mutation rebuilds the underlying BM25 index, so
+ranking is exactly the evaluated code path but a change costs
+O(corpus). Fine for demos and small corpora; ranking and paper
+numbers are unchanged.

@@ -1,0 +1,247 @@
+"""A living Hinglish index: add, remove, update, save, load.
+
+The base BM25Index is built once from a fixed list of documents, so
+its document ids are just positions in that list. That is fine for
+evaluation, but a real search box needs documents to arrive and
+leave while ids stay stable, and it needs the whole thing to
+survive a restart.
+
+LiveIndex wraps BM25Index with stable ids:
+
+- add_document / remove_document / update_document, ids never reused
+- search / search_explain returning the stable id, not the position
+- save(path) / LiveIndex.load(path) as plain JSON
+- a query log, so zero-result queries (the ones worth fixing next)
+  are visible instead of silently lost
+
+Honest limit: every mutation rebuilds the underlying BM25Index from
+the current documents. That keeps ranking exactly identical to the
+evaluated code path, at the cost of an O(corpus) rebuild per change.
+Fine for demos and small corpora; a segmented index is future work.
+Ranking and paper numbers are untouched: this is a wrapper.
+"""
+import json
+from collections import Counter
+
+from hinglish_search import BM25Index, QueryVariantIndex
+
+SAVE_VERSION = 1
+MODES = ("plain", "variant", "normalize", "query")
+
+
+def _check_text(text):
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("document text must be a non-empty string")
+    return text
+
+
+class LiveIndex:
+    """BM25Index with stable ids, mutation, persistence, query log."""
+
+    def __init__(self, docs=None, mode="variant", budget=4, gamma=1.0,
+                 learned=None, source="both", learned_map=None):
+        if mode not in MODES:
+            raise ValueError(f"unknown mode: {mode!r}")
+        self.mode = mode
+        self.budget = budget
+        self.gamma = gamma
+        self.learned = learned
+        self.source = source
+        self.learned_map = learned_map
+        self._docs = {}          # stable id -> text, insertion ordered
+        self._next_id = 0
+        self._query_log = []     # {"query", "results", "zero_result"}
+        for doc in docs or []:
+            self._docs[self._next_id] = _check_text(doc)
+            self._next_id += 1
+        self._rebuild()
+
+    # -- internals ---------------------------------------------------
+    def _rebuild(self):
+        self._ids = list(self._docs)            # position -> stable id
+        texts = [self._docs[i] for i in self._ids]
+        if self.mode == "query":
+            self._index = QueryVariantIndex(
+                texts, budget=self.budget, gamma=self.gamma,
+                learned=self.learned, source=self.source)
+        else:
+            self._index = BM25Index(
+                texts, mode=self.mode, budget=self.budget,
+                gamma=self.gamma, learned=self.learned,
+                source=self.source, learned_map=self.learned_map)
+
+    def _stable(self, position):
+        return self._ids[position]
+
+    # -- documents ---------------------------------------------------
+    def __len__(self):
+        return len(self._docs)
+
+    def __contains__(self, doc_id):
+        return doc_id in self._docs
+
+    def documents(self):
+        """[(stable_id, text), ...] in insertion order."""
+        return list(self._docs.items())
+
+    def get_document(self, doc_id):
+        if doc_id not in self._docs:
+            raise KeyError(f"no document with id {doc_id}")
+        return self._docs[doc_id]
+
+    def add_document(self, text):
+        """Add one document; returns its new stable id."""
+        doc_id = self._next_id
+        self._docs[doc_id] = _check_text(text)
+        self._next_id += 1
+        self._rebuild()
+        return doc_id
+
+    def add_documents(self, texts):
+        """Add many documents with one rebuild; returns their ids."""
+        ids = []
+        for text in texts:
+            ids.append(self._next_id)
+            self._docs[self._next_id] = _check_text(text)
+            self._next_id += 1
+        if ids:
+            self._rebuild()
+        return ids
+
+    def remove_document(self, doc_id):
+        """Remove a document. Its id is never reused."""
+        if doc_id not in self._docs:
+            raise KeyError(f"no document with id {doc_id}")
+        removed = self._docs.pop(doc_id)
+        self._rebuild()
+        return removed
+
+    def update_document(self, doc_id, text):
+        """Replace a document's text, keeping its stable id."""
+        if doc_id not in self._docs:
+            raise KeyError(f"no document with id {doc_id}")
+        self._docs[doc_id] = _check_text(text)
+        self._rebuild()
+        return doc_id
+
+    # -- search ------------------------------------------------------
+    def _log(self, query, result_count):
+        self._query_log.append({
+            "query": query,
+            "results": result_count,
+            "zero_result": result_count == 0,
+        })
+
+    def search(self, query, k=10, min_coverage=0.0):
+        """Stable ids of the top-k matches, best first."""
+        positions = self._index.search(query, k, min_coverage)
+        ids = [self._stable(p) for p in positions]
+        self._log(query, len(ids))
+        return ids
+
+    def search_explain(self, query, k=10, min_coverage=0.0):
+        """Explained results with doc_id remapped to the stable id."""
+        results = self._index.search_explain(query, k, min_coverage)
+        for result in results:
+            result["doc_id"] = self._stable(result["doc_id"])
+        self._log(query, len(results))
+        return results
+
+    def search_with_suggestions(self, query, k=10):
+        """Did-you-mean rescue, with stable ids throughout."""
+        out = self._index.search_with_suggestions(query, k)
+        for key in ("results", "corrected_results"):
+            for result in out[key]:
+                result["doc_id"] = self._stable(result["doc_id"])
+        self._log(query, len(out["results"]) or len(out["corrected_results"]))
+        return out
+
+    # -- query log ---------------------------------------------------
+    def query_log(self):
+        return [dict(entry) for entry in self._query_log]
+
+    def clear_query_log(self):
+        self._query_log = []
+
+    def query_stats(self):
+        """Totals plus the zero-result queries worth fixing next."""
+        total = len(self._query_log)
+        zero = [e["query"] for e in self._query_log if e["zero_result"]]
+        counts = Counter(e["query"] for e in self._query_log)
+        return {
+            "queries": total,
+            "zero_result_queries": len(zero),
+            "zero_result_rate": (len(zero) / total) if total else 0.0,
+            "zero_result_list": sorted(set(zero)),
+            "top_queries": counts.most_common(5),
+        }
+
+    def stats(self):
+        out = self._index.stats()
+        out.update({
+            "live_documents": len(self._docs),
+            "next_id": self._next_id,
+            "queries_logged": len(self._query_log),
+        })
+        return out
+
+    # -- persistence -------------------------------------------------
+    def save(self, path):
+        """Write documents, config and query log as plain JSON."""
+        payload = {
+            "version": SAVE_VERSION,
+            "config": {
+                "mode": self.mode,
+                "budget": self.budget,
+                "gamma": self.gamma,
+                "source": self.source,
+                "learned": self.learned,
+                "learned_map": self.learned_map,
+            },
+            "next_id": self._next_id,
+            "documents": [{"id": i, "text": t}
+                          for i, t in self._docs.items()],
+            "query_log": self._query_log,
+        }
+        try:
+            text = json.dumps(payload, ensure_ascii=False, indent=2)
+        except TypeError as exc:
+            raise ValueError(
+                "learned/learned_map must be JSON-serialisable to save"
+            ) from exc
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    @classmethod
+    def load(cls, path):
+        """Rebuild a LiveIndex saved with save(). Ids stay stable."""
+        with open(path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+        if payload.get("version") != SAVE_VERSION:
+            raise ValueError(
+                f"unsupported save version: {payload.get('version')!r}")
+        config = payload.get("config", {})
+        # Learned variants save as lists; restore (variant, p) tuples.
+        learned = config.get("learned")
+        if learned:
+            learned = {word: [(v, p) for v, p in pairs]
+                       for word, pairs in learned.items()}
+        index = cls(mode=config.get("mode", "variant"),
+                    budget=config.get("budget", 4),
+                    gamma=config.get("gamma", 1.0),
+                    learned=learned,
+                    source=config.get("source", "both"),
+                    learned_map=config.get("learned_map"))
+        seen = set()
+        for entry in payload.get("documents", []):
+            doc_id = entry["id"]
+            if doc_id in seen:
+                raise ValueError(f"duplicate document id in save: {doc_id}")
+            seen.add(doc_id)
+            index._docs[doc_id] = _check_text(entry["text"])
+        index._next_id = max(payload.get("next_id", 0),
+                             (max(seen) + 1) if seen else 0)
+        index._query_log = [dict(e) for e in payload.get("query_log", [])]
+        index._rebuild()
+        return index

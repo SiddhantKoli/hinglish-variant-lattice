@@ -16,6 +16,7 @@ import io
 import json
 
 from hinglish_search import BM25Index, QueryVariantIndex, load_learned
+from live_index import LiveIndex
 
 SAMPLE_DOCS = [
     "gaana accha hai, phir se sunao",
@@ -138,12 +139,58 @@ def build_parser():
                         help="print the variant lattice searched per term")
     parser.add_argument("--stats", action="store_true",
                         help="print index size and posting blow-up")
+    parser.add_argument("--live", action="store_true",
+                        help="use the living index: stable ids, add/remove, "
+                             "save/load and a query log")
+    parser.add_argument("--add-doc", action="append", dest="add_docs",
+                        help="with --live: add a document (repeatable)")
+    parser.add_argument("--remove-id", action="append", type=int,
+                        dest="remove_ids",
+                        help="with --live: remove a stable document id")
+    parser.add_argument("--save", metavar="PATH",
+                        help="with --live: save the index as JSON")
+    parser.add_argument("--load", metavar="PATH",
+                        help="with --live: load a saved index instead "
+                             "of the sample documents")
+    parser.add_argument("--query-stats", action="store_true",
+                        help="with --live: show query log totals and "
+                             "zero-result queries")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true",
                         help="print raw JSON instead of the readable trace")
     output.add_argument("--csv", action="store_true",
                         help="print one CSV row per result")
     return parser
+
+
+def run_live(args, docs):
+    """Living-index demo: mutate, search, persist, inspect the log."""
+    learned = learned_map = None
+    if args.learned:
+        learned, learned_map = load_learned(args.learned)
+    if args.load:
+        index = LiveIndex.load(args.load)
+        print(f"loaded {len(index)} documents from {args.load}")
+    else:
+        index = LiveIndex(docs, mode=args.mode, budget=args.budget,
+                          gamma=args.gamma, learned=learned,
+                          learned_map=learned_map)
+    for text in args.add_docs or []:
+        print(f"added doc {index.add_document(text)}: {text!r}")
+    for doc_id in args.remove_ids or []:
+        print(f"removed doc {doc_id}: {index.remove_document(doc_id)!r}")
+    results = index.search_explain(args.query, args.k, args.min_coverage)
+    print(format_results(args.query, results))
+    if args.query_stats:
+        stats = index.query_stats()
+        print(f'queries logged: {stats["queries"]}, '
+              f'zero-result: {stats["zero_result_queries"]} '
+              f'({stats["zero_result_rate"]:.0%})')
+        for query in stats["zero_result_list"]:
+            print(f'  no results for: "{query}"')
+    if args.save:
+        index.save(args.save)
+        print(f"saved {len(index)} documents to {args.save}")
 
 
 def main():
@@ -153,6 +200,9 @@ def main():
     if not 0.0 <= args.min_coverage <= 1.0:
         parser.error("--min-coverage must be between 0 and 1")
     docs = args.docs or SAMPLE_DOCS
+    if args.live:
+        run_live(args, docs)
+        return
     if args.complete:
         learned = learned_map = None
         if args.learned:
