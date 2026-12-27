@@ -16,6 +16,7 @@ import io
 import json
 
 from hinglish_search import BM25Index, QueryVariantIndex, load_learned
+from live_index import LiveIndex
 
 SAMPLE_DOCS = [
     "gaana accha hai, phir se sunao",
@@ -138,6 +139,22 @@ def build_parser():
                         help="print the variant lattice searched per term")
     parser.add_argument("--stats", action="store_true",
                         help="print index size and posting blow-up")
+    parser.add_argument("--live", action="store_true",
+                        help="use the living index: stable ids, add/remove, "
+                             "save/load and a query log")
+    parser.add_argument("--add-doc", action="append", dest="add_docs",
+                        help="with --live: add a document (repeatable)")
+    parser.add_argument("--remove-id", action="append", type=int,
+                        dest="remove_ids",
+                        help="with --live: remove a stable document id")
+    parser.add_argument("--save", metavar="PATH",
+                        help="with --live: save the index as JSON")
+    parser.add_argument("--load", metavar="PATH",
+                        help="with --live: load a saved index instead "
+                             "of the sample documents")
+    parser.add_argument("--query-stats", action="store_true",
+                        help="with --live: show query log totals and "
+                             "zero-result queries")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true",
                         help="print raw JSON instead of the readable trace")
