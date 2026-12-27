@@ -88,3 +88,17 @@ def test_query_stats_zero_results():
     assert index.query_stats()["queries"] == 0
 
 
+def test_suggestions_rescue_with_stable_ids():
+    index = LiveIndex(["baarish me chhata lena"], mode="plain")
+    out = index.search_with_suggestions("barish chata")
+    assert out["corrected_results"]
+    assert out["corrected_results"][0]["doc_id"] == 0
+
+
+def test_empty_index_and_stats():
+    index = LiveIndex()
+    assert len(index) == 0 and index.search("gaana") == []
+    stats = index.stats()
+    assert stats["live_documents"] == 0 and stats["next_id"] == 0
+    assert index.add_documents(DOCS) == [0, 1, 2]
+    assert index.stats()["live_documents"] == 3
