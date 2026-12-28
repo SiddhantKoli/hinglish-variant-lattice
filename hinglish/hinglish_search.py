@@ -525,6 +525,77 @@ class BM25Index:
                 best = max(best, query_forms[form] * doc_p)
         return best
 
+    def _phrase_occurrence(self, doc_id, phrase_terms, max_gap,
+                           min_probability):
+        """Best in-order occurrence of a phrase in one document, or None.
+
+        Dynamic programming over token positions: a state is the best
+        partial match ending at a position, scored by log probability
+        then shortest span. That keeps repeated words ("hai hai hai")
+        from exploding into every combination, and the returned
+        occurrence is the most probable, tightest, earliest one.
+        """
+        doc_tokens = self.doc_tokens[doc_id]
+        original_tokens = tokenize(self.docs[doc_id])
+        per_term = []
+        for term in phrase_terms:
+            hits = []
+            for position, doc_token in enumerate(doc_tokens):
+                probability = self._token_match_probability(term, doc_token)
+                if probability >= min_probability and probability > 0:
+                    hits.append((position, probability))
+            if not hits:
+                return None
+            per_term.append(hits)
+        # states: end position -> (log_prob, start, matches tuple)
+        states = {}
+        for position, probability in per_term[0]:
+            states[position] = (math.log(probability), position,
+                                ((position, probability),))
+        for term_index in range(1, len(phrase_terms)):
+            next_states = {}
+            for position, probability in per_term[term_index]:
+                best = None
+                for prev_position, (log_p, start, matches) in states.items():
+                    gap = position - prev_position - 1
+                    if gap < 0 or gap > max_gap:
+                        continue
+                    candidate = (log_p + math.log(probability), start,
+                                 matches + ((position, probability),))
+                    if (best is None
+                            or (candidate[0], -(position - candidate[1]),
+                                -candidate[1])
+                            > (best[0], -(position - best[1]), -best[1])):
+                        best = candidate
+                if best is not None:
+                    next_states[position] = best
+            states = next_states
+            if not states:
+                return None
+        log_p, start, matches = max(
+            states.values(),
+            key=lambda state: (state[0], -(state[2][-1][0] - state[1]),
+                               -state[1]))
+        end = matches[-1][0]
+        return {
+            "phrase": " ".join(phrase_terms),
+            "probability": math.exp(log_p),
+            "start": start,
+            "end": end,
+            "span_length": end - start + 1,
+            "gap_words": (end - start + 1) - len(phrase_terms),
+            "matches": [{
+                "query_term": term,
+                "document_token": (original_tokens[position]
+                                   if position < len(original_tokens)
+                                   else doc_tokens[position]),
+                "position": position,
+                "probability": probability,
+            } for term, (position, probability)
+                in zip(phrase_terms, matches)],
+        }
+
+    @staticmethod
     def search_with_suggestions(self, query, k=10):
         """Search, and rescue a weak query with its corrected form.
 
