@@ -58,6 +58,30 @@ def format_results(query, results):
     return "\n".join(lines)
 
 
+def format_phrase_results(phrase, results):
+    """Readable phrase trace: the span, and each word that formed it."""
+    lines = [f'phrase: "{phrase}" (word order matters, spelling may vary)']
+    if not results:
+        lines.append("  no documents contain that phrase in order")
+    for rank, result in enumerate(results, start=1):
+        span = result["span"]
+        lines.append(
+            f'  {rank}. doc {result["doc_id"]}  score {result["score"]:.4f}'
+            f'  phrase p={result["phrase_probability"]:.2f}'
+            f'  words {span["start"]}-{span["end"]}'
+            f'  "{result["highlighted_document"]}"'
+        )
+        for match in result["matches"]:
+            lines.append(
+                f'       {match["query_term"]} -> '
+                f'{match["document_token"]} at word {match["position"]}'
+                f'  p={match["probability"]:.2f}'
+            )
+    return "\n".join(lines)
+
+
+
+
 def format_suggestions(info):
     """Readable did-you-mean lines for the demo's --suggest flag."""
     lines = []
