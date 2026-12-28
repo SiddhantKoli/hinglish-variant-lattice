@@ -446,6 +446,20 @@ class BM25Index:
                     lowered,self.budget,self.learned,self.source))
             return f"**{token}**" if forms & wanted else token
         return re.sub(r"[A-Za-z0-9]+",mark,self.docs[doc_id])
+    def _highlight_positions(self, doc_id, positions):
+        """Document with the tokens at `positions` wrapped in **...**.
+
+        Positions count tokens, not characters, so punctuation and
+        spacing in the original document survive untouched. This is
+        what phrase search highlights: the exact words that formed
+        the phrase, not every occurrence of those words.
+        """
+        wanted=set(positions); seen=[-1]
+        def mark(match):
+            seen[0]+=1
+            token=match.group(0)
+            return f"**{token}**" if seen[0] in wanted else token
+        return re.sub(r"[A-Za-z0-9]+",mark,self.docs[doc_id])
     def search_explain(self, query, k=10, min_coverage=0.0):
         """Ranked results with the reason each document matched.
 
