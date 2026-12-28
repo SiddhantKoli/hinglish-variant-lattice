@@ -596,6 +596,59 @@ class BM25Index:
         }
 
     @staticmethod
+    def _check_phrase_args(max_gap, min_probability):
+        if not isinstance(max_gap, int) or max_gap < 0:
+            raise ValueError("max_gap must be an integer >= 0")
+        if not 0.0 < min_probability <= 1.0:
+            raise ValueError("min_probability must be in (0, 1]")
+
+    def search_phrase(self, phrase, k=10, max_gap=0,
+                      min_probability=0.3):
+        """Documents containing the phrase in order, variants allowed.
+
+        ``search_phrase("gana acha")`` finds "gaana accha hai" but not
+        "accha gaana hai": order matters, spelling may vary. Ranking
+        stays the evaluated BM25 score for the phrase terms, with the
+        phrase probability breaking ties, and each result shows the
+        exact span that matched. max_gap allows that many extra words
+        between neighbouring phrase terms (0 = adjacent).
+        """
+        self._check_phrase_args(max_gap, min_probability)
+        terms = tokenize(phrase)
+        if not terms:
+            raise ValueError("phrase must contain at least one word")
+        if k < 1:
+            return []
+        scores = {doc_id: score
+                  for doc_id, score, _matches in self._ranked(phrase)}
+        results = []
+        for doc_id in range(self.N):
+            occurrence = self._phrase_occurrence(
+                doc_id, terms, max_gap, min_probability)
+            if occurrence is None:
+                continue
+            results.append({
+                "doc_id": doc_id,
+                "document": self.docs[doc_id],
+                "highlighted_document": self._highlight_positions(
+                    doc_id, [m["position"]
+                             for m in occurrence["matches"]]),
+                "score": scores.get(doc_id, 0.0),
+                "coverage": 1.0,
+                "unmatched_terms": [],
+                "phrase": occurrence["phrase"],
+                "phrase_probability": occurrence["probability"],
+                "span": {key: occurrence[key]
+                         for key in ("start", "end", "span_length",
+                                     "gap_words")},
+                "matches": occurrence["matches"],
+            })
+        results.sort(key=lambda r: (-r["score"],
+                                    -r["phrase_probability"], r["doc_id"]))
+        for rank, result in enumerate(results[:k], start=1):
+            result["rank"] = rank
+        return results[:k]
+
     def search_with_suggestions(self, query, k=10):
         """Search, and rescue a weak query with its corrected form.
 
