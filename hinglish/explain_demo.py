@@ -80,8 +80,6 @@ def format_phrase_results(phrase, results):
     return "\n".join(lines)
 
 
-
-
 def format_suggestions(info):
     """Readable did-you-mean lines for the demo's --suggest flag."""
     lines = []
@@ -210,8 +208,16 @@ def run_live(args, docs):
         print(f"added doc {index.add_document(text)}: {text!r}")
     for doc_id in args.remove_ids or []:
         print(f"removed doc {doc_id}: {index.remove_document(doc_id)!r}")
-    results = index.search_explain(args.query, args.k, args.min_coverage)
-    print(format_results(args.query, results))
+    if args.phrase:
+        results = index.search_phrase(args.phrase, args.k, args.max_gap)
+        print(format_phrase_results(args.phrase, results))
+    elif '"' in args.query:
+        results = index.search_query(args.query, args.k, args.max_gap)
+        print(format_results(args.query, results))
+    else:
+        results = index.search_explain(args.query, args.k,
+                                       args.min_coverage)
+        print(format_results(args.query, results))
     if args.query_stats:
         stats = index.query_stats()
         print(f'queries logged: {stats["queries"]}, '
@@ -230,6 +236,10 @@ def main():
 
     if not 0.0 <= args.min_coverage <= 1.0:
         parser.error("--min-coverage must be between 0 and 1")
+    if args.max_gap < 0:
+        parser.error("--max-gap must be at least 0")
+    if args.phrase and args.csv:
+        parser.error("--csv does not apply to --phrase; use --json")
     docs = args.docs or SAMPLE_DOCS
     if args.live:
         run_live(args, docs)
@@ -253,13 +263,20 @@ def main():
         for item in index.popular_terms():
             print(f'{item["term"]} ({item["document_frequency"]}x)')
         return
-    results = index.search_explain(args.query, args.k, args.min_coverage)
-    suggestion_info = index.suggest_query(args.query) if args.suggest else None
-    lattice = index.lattice_for_query(args.query)
+    if args.phrase:
+        results = index.search_phrase(args.phrase, args.k, args.max_gap)
+    elif '"' in args.query:
+        results = index.search_query(args.query, args.k, args.max_gap)
+    else:
+        results = index.search_explain(args.query, args.k,
+                                       args.min_coverage)
+    suggestion_info = (index.suggest_query(args.query)
+                       if args.suggest and not args.phrase else None)
+    lattice = index.lattice_for_query(args.phrase or args.query)
     if args.csv:
         print(format_csv(results))
     elif args.json:
-        payload = {"query": args.query, "results": results}
+        payload = {"query": args.phrase or args.query, "results": results}
         if suggestion_info is not None:
             payload["suggestions"] = suggestion_info
         if args.show_lattice:
@@ -280,7 +297,10 @@ def main():
             for term, variants in lattice.items():
                 shown = ", ".join(f"{v} ({p:.2f})" for v, p in variants)
                 print(f"lattice {term}: {shown}")
-        print(format_results(args.query, results))
+        if args.phrase:
+            print(format_phrase_results(args.phrase, results))
+        else:
+            print(format_results(args.query, results))
         if args.related:
             related = index.related_terms(args.related)
             shown = ", ".join(f'{r["term"]} ({r["score"]:.2f})'
