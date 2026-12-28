@@ -149,6 +149,13 @@ def build_parser():
     parser.add_argument("--min-coverage", type=float, default=0.0,
                         help="only show docs matching at least this "
                              "fraction of query terms (0-1)")
+    parser.add_argument("--phrase", metavar="TEXT",
+                        help="phrase search: words must occur in this "
+                             "order, spelling variants allowed; "
+                             "overrides --query")
+    parser.add_argument("--max-gap", type=int, default=0,
+                        help="with --phrase or a quoted --query: extra "
+                             "words allowed between phrase words")
     parser.add_argument("--suggest", action="store_true",
                         help="show did-you-mean spellings and, when the "
                              "search is weak, results for the corrected query")
