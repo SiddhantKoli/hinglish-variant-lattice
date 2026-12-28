@@ -60,3 +60,45 @@ def test_phrase_highlight_only_marks_the_span():
         "gaana suna, **gaana** **accha** hai")
 
 
+def test_parse_query_splits_quoted_phrases():
+    assert parse_query('"school jana" kal') == {
+        "terms": ["kal"], "phrases": [["school", "jana"]]}
+    assert parse_query("gana acha") == {
+        "terms": ["gana", "acha"], "phrases": []}
+    try:
+        parse_query('"school jana')
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+
+
+def test_search_query_phrase_required_free_terms_rank():
+    docs = ["school jana hai", "kal school jana hai", "kal ghar jana hai"]
+    results = BM25Index(docs, "variant", 4).search_query(
+        '"school jana" kal')
+    assert {r["doc_id"] for r in results} == {0, 1}
+    # The document that also mentions the free term kal ranks first.
+    assert results[0]["doc_id"] == 1
+    assert results[0]["phrases"][0]["phrase"] == "school jana"
+
+
+def test_search_query_without_quotes_matches_explain():
+    index = BM25Index(DOCS, "variant", 4)
+    assert index.search_query("gana acha") == index.search_explain(
+        "gana acha")
+
+
+def test_phrase_bad_arguments_rejected():
+    index = BM25Index(DOCS, "variant", 4)
+    for call in (lambda: index.search_phrase(""),
+                 lambda: index.search_phrase("gana", max_gap=-1),
+                 lambda: index.search_phrase("gana", min_probability=0),
+                 lambda: index.search_phrase("gana", min_probability=1.5)):
+        try:
+            call()
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+    assert index.search_phrase("gana acha", k=0) == []
+
+
