@@ -162,6 +162,16 @@ class LiveIndex:
         self._log(f'"{phrase}"', len(results))
         return results
 
+    def search_query(self, query, k=10, max_gap=0,
+                     min_probability=0.3):
+        """Quoted-phrase plus free-term search, with stable ids."""
+        results = self._index.search_query(
+            query, k, max_gap, min_probability)
+        for result in results:
+            result["doc_id"] = self._stable(result["doc_id"])
+        self._log(query, len(results))
+        return results
+
     def search_with_suggestions(self, query, k=10):
         """Did-you-mean rescue, with stable ids throughout."""
         out = self._index.search_with_suggestions(query, k)
