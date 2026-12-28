@@ -102,3 +102,18 @@ def test_phrase_bad_arguments_rejected():
     assert index.search_phrase("gana acha", k=0) == []
 
 
+def test_live_phrase_uses_stable_ids_and_logs_zero_results():
+    index = LiveIndex(DOCS)
+    index.remove_document(0)
+    results = index.search_phrase("school jana")
+    assert [r["doc_id"] for r in results] == [2]
+    assert index.search_phrase("ghar jana") == []
+    stats = index.query_stats()
+    assert stats["zero_result_list"] == ['"ghar jana"']
+
+
+def test_live_search_query_uses_stable_ids():
+    index = LiveIndex(DOCS)
+    index.remove_document(1)
+    results = index.search_query('"school jana" kal')
+    assert results and results[0]["doc_id"] == 2
