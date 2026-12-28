@@ -649,6 +649,55 @@ class BM25Index:
             result["rank"] = rank
         return results[:k]
 
+    def search_query(self, query, k=10, max_gap=0,
+                     min_probability=0.3):
+        """Search-box query: quoted phrases must occur, free terms rank.
+
+        ``search_query('"school jana" kal')`` only returns documents
+        where "school jana" occurs in order (variants allowed), ranked
+        by BM25 over every term, so `kal` lifts documents that also
+        mention it without being required. With no quotes this is
+        exactly search_explain. Each result carries the phrase spans
+        that qualified it, highlighted in place.
+        """
+        self._check_phrase_args(max_gap, min_probability)
+        parsed = parse_query(query)
+        if not parsed["phrases"]:
+            return self.search_explain(query, k)
+        if k < 1:
+            return []
+        all_terms = parsed["terms"] + [term for phrase in parsed["phrases"]
+                                       for term in phrase]
+        explained = {r["doc_id"]: r for r in
+                     self.search_explain(" ".join(all_terms), self.N)}
+        results = []
+        for doc_id in range(self.N):
+            occurrences = []
+            for phrase_terms in parsed["phrases"]:
+                occurrence = self._phrase_occurrence(
+                    doc_id, phrase_terms, max_gap, min_probability)
+                if occurrence is None:
+                    break
+                occurrences.append(occurrence)
+            else:
+                base = explained.get(doc_id, {
+                    "doc_id": doc_id, "document": self.docs[doc_id],
+                    "score": 0.0, "coverage": 0.0,
+                    "unmatched_terms": list(dict.fromkeys(all_terms)),
+                    "matches": []})
+                positions = [m["position"] for occurrence in occurrences
+                             for m in occurrence["matches"]]
+                base = dict(base)
+                base["highlighted_document"] = self._highlight_positions(
+                    doc_id, positions)
+                base["phrases"] = occurrences
+                results.append(base)
+        results.sort(key=lambda r: (-r["score"], r["doc_id"]))
+        for rank, result in enumerate(results[:k], start=1):
+            result["rank"] = rank
+        return results[:k]
+
+
     def search_with_suggestions(self, query, k=10):
         """Search, and rescue a weak query with its corrected form.
 
