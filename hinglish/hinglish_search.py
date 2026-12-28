@@ -493,6 +493,38 @@ class BM25Index:
             if len(results)>=k: break
         return results
 
+    # -- phrase search ------------------------------------------------
+    # Bag-of-words BM25 cannot tell "school jana hai" from "jana
+    # school hai". Phrase search keeps word order: every phrase term
+    # must match a document token in order, spelling variants still
+    # allowed, with at most max_gap extra words between neighbours.
+    # It is an opt-in layer; plain search ranking is untouched.
+    def _token_match_probability(self, query_term, doc_token):
+        """How well one document token can stand for one query term.
+
+        Exact spelling is 1. In variant modes the two lattices must
+        share a form, and the probability is the best product
+        p(shared|query) * p(shared|document), so `gana` matches the
+        document token `gaana` at 0.90 and `nahi` matches `nhi` at
+        0.95. Plain mode is exact only; normalize mode compares the
+        normalized forms the index already stores.
+        """
+        if self.mode == "normalize":
+            return 1.0 if (normalize_token(query_term, self.learned_map)
+                           == doc_token) else 0.0
+        if query_term == doc_token:
+            return 1.0
+        if self.mode == "plain":
+            return 0.0
+        query_forms = dict(variant_lattice(
+            query_term, self.budget, self.learned, self.source))
+        best = 0.0
+        for form, doc_p in variant_lattice(
+                doc_token, self.budget, self.learned, self.source):
+            if form in query_forms:
+                best = max(best, query_forms[form] * doc_p)
+        return best
+
     def search_with_suggestions(self, query, k=10):
         """Search, and rescue a weak query with its corrected form.
 
