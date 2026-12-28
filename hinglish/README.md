@@ -229,3 +229,30 @@ Honest limit: each mutation rebuilds the underlying BM25 index, so
 ranking is exactly the evaluated code path but a change costs
 O(corpus). Fine for demos and small corpora; ranking and paper
 numbers are unchanged.
+
+## Phrase search (2026-12-28)
+
+Bag-of-words search cannot tell "school jana hai" from "jana school
+hai" — both contain the same words. Phrase search keeps the order:
+`index.search_phrase("gana acha")` finds "gaana accha hai" (spelling
+variants allowed, each match carrying its lattice probability) but not
+"accha gaana hai". `max_gap` allows that many extra words between
+neighbouring phrase words, and every result shows the exact span that
+matched, highlighted in place. Search-box queries mix both:
+`index.search_query('"school jana" kal')` requires the quoted phrase
+in order and lets the free term `kal` lift documents that mention it,
+without requiring it. An unmatched quote is an error, never a silent
+guess. The living index exposes both with stable ids, and phrase
+searches are logged, so a phrase that finds nothing shows up in the
+zero-result list.
+
+    python3 explain_demo.py --phrase "gana acha"
+    python3 explain_demo.py --query '"school jana" kal' --json
+    python3 explain_demo.py --live --phrase "school jana" \
+        --add-doc "kal school jana hai" --query-stats
+
+Phrase search is an opt-in layer on top of the evaluated ranking:
+plain `search` / `search_explain` results and the paper numbers are
+unchanged. Honest limit: phrase matching scans every document's
+tokens, so it is O(corpus) per query — fine for demos and small
+corpora, not yet a positional index.
