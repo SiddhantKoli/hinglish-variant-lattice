@@ -12,6 +12,29 @@ CANON = {"nahin":"nahi","nhi":"nahi","nai":"nahi","acha":"accha","barish":"baari
 
 def tokenize(text): return TOKEN_RE.findall(text.lower())
 
+def parse_query(query):
+    """Split a search-box query into free terms and quoted phrases.
+
+    ``'"school jana" kal'`` becomes terms ``["kal"]`` and phrases
+    ``[["school", "jana"]]``. A phrase must occur in that word order
+    (spelling variants allowed); free terms only add BM25 score.
+    An unmatched quote is an error rather than a silent guess, so a
+    typo in the query cannot quietly become a different search.
+    """
+    if query.count('"') % 2:
+        raise ValueError('unmatched " in query')
+    phrases = []
+    free_text = []
+    for index, part in enumerate(query.split('"')):
+        if index % 2:
+            tokens = tokenize(part)
+            if tokens:
+                phrases.append(tokens)
+        else:
+            free_text.append(part)
+    return {"terms": tokenize(" ".join(free_text)), "phrases": phrases}
+
+
 def edit_distance(a, b):
     """Levenshtein distance between two tokens (insert/delete/substitute).
 
