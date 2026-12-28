@@ -12,6 +12,29 @@ CANON = {"nahin":"nahi","nhi":"nahi","nai":"nahi","acha":"accha","barish":"baari
 
 def tokenize(text): return TOKEN_RE.findall(text.lower())
 
+def parse_query(query):
+    """Split a search-box query into free terms and quoted phrases.
+
+    ``'"school jana" kal'`` becomes terms ``["kal"]`` and phrases
+    ``[["school", "jana"]]``. A phrase must occur in that word order
+    (spelling variants allowed); free terms only add BM25 score.
+    An unmatched quote is an error rather than a silent guess, so a
+    typo in the query cannot quietly become a different search.
+    """
+    if query.count('"') % 2:
+        raise ValueError('unmatched " in query')
+    phrases = []
+    free_text = []
+    for index, part in enumerate(query.split('"')):
+        if index % 2:
+            tokens = tokenize(part)
+            if tokens:
+                phrases.append(tokens)
+        else:
+            free_text.append(part)
+    return {"terms": tokenize(" ".join(free_text)), "phrases": phrases}
+
+
 def edit_distance(a, b):
     """Levenshtein distance between two tokens (insert/delete/substitute).
 
@@ -423,6 +446,20 @@ class BM25Index:
                     lowered,self.budget,self.learned,self.source))
             return f"**{token}**" if forms & wanted else token
         return re.sub(r"[A-Za-z0-9]+",mark,self.docs[doc_id])
+    def _highlight_positions(self, doc_id, positions):
+        """Document with the tokens at `positions` wrapped in **...**.
+
+        Positions count tokens, not characters, so punctuation and
+        spacing in the original document survive untouched. This is
+        what phrase search highlights: the exact words that formed
+        the phrase, not every occurrence of those words.
+        """
+        wanted=set(positions); seen=[-1]
+        def mark(match):
+            seen[0]+=1
+            token=match.group(0)
+            return f"**{token}**" if seen[0] in wanted else token
+        return re.sub(r"[A-Za-z0-9]+",mark,self.docs[doc_id])
     def search_explain(self, query, k=10, min_coverage=0.0):
         """Ranked results with the reason each document matched.
 
@@ -455,6 +492,211 @@ class BM25Index:
             })
             if len(results)>=k: break
         return results
+
+    # -- phrase search ------------------------------------------------
+    # Bag-of-words BM25 cannot tell "school jana hai" from "jana
+    # school hai". Phrase search keeps word order: every phrase term
+    # must match a document token in order, spelling variants still
+    # allowed, with at most max_gap extra words between neighbours.
+    # It is an opt-in layer; plain search ranking is untouched.
+    def _token_match_probability(self, query_term, doc_token):
+        """How well one document token can stand for one query term.
+
+        Exact spelling is 1. In variant modes the two lattices must
+        share a form, and the probability is the best product
+        p(shared|query) * p(shared|document), so `gana` matches the
+        document token `gaana` at 0.90 and `nahi` matches `nhi` at
+        0.95. Plain mode is exact only; normalize mode compares the
+        normalized forms the index already stores.
+        """
+        if self.mode == "normalize":
+            return 1.0 if (normalize_token(query_term, self.learned_map)
+                           == doc_token) else 0.0
+        if query_term == doc_token:
+            return 1.0
+        if self.mode == "plain":
+            return 0.0
+        query_forms = dict(variant_lattice(
+            query_term, self.budget, self.learned, self.source))
+        best = 0.0
+        for form, doc_p in variant_lattice(
+                doc_token, self.budget, self.learned, self.source):
+            if form in query_forms:
+                best = max(best, query_forms[form] * doc_p)
+        return best
+
+    def _phrase_occurrence(self, doc_id, phrase_terms, max_gap,
+                           min_probability):
+        """Best in-order occurrence of a phrase in one document, or None.
+
+        Dynamic programming over token positions: a state is the best
+        partial match ending at a position, scored by log probability
+        then shortest span. That keeps repeated words ("hai hai hai")
+        from exploding into every combination, and the returned
+        occurrence is the most probable, tightest, earliest one.
+        """
+        doc_tokens = self.doc_tokens[doc_id]
+        original_tokens = tokenize(self.docs[doc_id])
+        per_term = []
+        for term in phrase_terms:
+            hits = []
+            for position, doc_token in enumerate(doc_tokens):
+                probability = self._token_match_probability(term, doc_token)
+                if probability >= min_probability and probability > 0:
+                    hits.append((position, probability))
+            if not hits:
+                return None
+            per_term.append(hits)
+        # states: end position -> (log_prob, start, matches tuple)
+        states = {}
+        for position, probability in per_term[0]:
+            states[position] = (math.log(probability), position,
+                                ((position, probability),))
+        for term_index in range(1, len(phrase_terms)):
+            next_states = {}
+            for position, probability in per_term[term_index]:
+                best = None
+                for prev_position, (log_p, start, matches) in states.items():
+                    gap = position - prev_position - 1
+                    if gap < 0 or gap > max_gap:
+                        continue
+                    candidate = (log_p + math.log(probability), start,
+                                 matches + ((position, probability),))
+                    if (best is None
+                            or (candidate[0], -(position - candidate[1]),
+                                -candidate[1])
+                            > (best[0], -(position - best[1]), -best[1])):
+                        best = candidate
+                if best is not None:
+                    next_states[position] = best
+            states = next_states
+            if not states:
+                return None
+        log_p, start, matches = max(
+            states.values(),
+            key=lambda state: (state[0], -(state[2][-1][0] - state[1]),
+                               -state[1]))
+        end = matches[-1][0]
+        return {
+            "phrase": " ".join(phrase_terms),
+            "probability": math.exp(log_p),
+            "start": start,
+            "end": end,
+            "span_length": end - start + 1,
+            "gap_words": (end - start + 1) - len(phrase_terms),
+            "matches": [{
+                "query_term": term,
+                "document_token": (original_tokens[position]
+                                   if position < len(original_tokens)
+                                   else doc_tokens[position]),
+                "position": position,
+                "probability": probability,
+            } for term, (position, probability)
+                in zip(phrase_terms, matches)],
+        }
+
+    @staticmethod
+    def _check_phrase_args(max_gap, min_probability):
+        if not isinstance(max_gap, int) or max_gap < 0:
+            raise ValueError("max_gap must be an integer >= 0")
+        if not 0.0 < min_probability <= 1.0:
+            raise ValueError("min_probability must be in (0, 1]")
+
+    def search_phrase(self, phrase, k=10, max_gap=0,
+                      min_probability=0.3):
+        """Documents containing the phrase in order, variants allowed.
+
+        ``search_phrase("gana acha")`` finds "gaana accha hai" but not
+        "accha gaana hai": order matters, spelling may vary. Ranking
+        stays the evaluated BM25 score for the phrase terms, with the
+        phrase probability breaking ties, and each result shows the
+        exact span that matched. max_gap allows that many extra words
+        between neighbouring phrase terms (0 = adjacent).
+        """
+        self._check_phrase_args(max_gap, min_probability)
+        terms = tokenize(phrase)
+        if not terms:
+            raise ValueError("phrase must contain at least one word")
+        if k < 1:
+            return []
+        scores = {doc_id: score
+                  for doc_id, score, _matches in self._ranked(phrase)}
+        results = []
+        for doc_id in range(self.N):
+            occurrence = self._phrase_occurrence(
+                doc_id, terms, max_gap, min_probability)
+            if occurrence is None:
+                continue
+            results.append({
+                "doc_id": doc_id,
+                "document": self.docs[doc_id],
+                "highlighted_document": self._highlight_positions(
+                    doc_id, [m["position"]
+                             for m in occurrence["matches"]]),
+                "score": scores.get(doc_id, 0.0),
+                "coverage": 1.0,
+                "unmatched_terms": [],
+                "phrase": occurrence["phrase"],
+                "phrase_probability": occurrence["probability"],
+                "span": {key: occurrence[key]
+                         for key in ("start", "end", "span_length",
+                                     "gap_words")},
+                "matches": occurrence["matches"],
+            })
+        results.sort(key=lambda r: (-r["score"],
+                                    -r["phrase_probability"], r["doc_id"]))
+        for rank, result in enumerate(results[:k], start=1):
+            result["rank"] = rank
+        return results[:k]
+
+    def search_query(self, query, k=10, max_gap=0,
+                     min_probability=0.3):
+        """Search-box query: quoted phrases must occur, free terms rank.
+
+        ``search_query('"school jana" kal')`` only returns documents
+        where "school jana" occurs in order (variants allowed), ranked
+        by BM25 over every term, so `kal` lifts documents that also
+        mention it without being required. With no quotes this is
+        exactly search_explain. Each result carries the phrase spans
+        that qualified it, highlighted in place.
+        """
+        self._check_phrase_args(max_gap, min_probability)
+        parsed = parse_query(query)
+        if not parsed["phrases"]:
+            return self.search_explain(query, k)
+        if k < 1:
+            return []
+        all_terms = parsed["terms"] + [term for phrase in parsed["phrases"]
+                                       for term in phrase]
+        explained = {r["doc_id"]: r for r in
+                     self.search_explain(" ".join(all_terms), self.N)}
+        results = []
+        for doc_id in range(self.N):
+            occurrences = []
+            for phrase_terms in parsed["phrases"]:
+                occurrence = self._phrase_occurrence(
+                    doc_id, phrase_terms, max_gap, min_probability)
+                if occurrence is None:
+                    break
+                occurrences.append(occurrence)
+            else:
+                base = explained.get(doc_id, {
+                    "doc_id": doc_id, "document": self.docs[doc_id],
+                    "score": 0.0, "coverage": 0.0,
+                    "unmatched_terms": list(dict.fromkeys(all_terms)),
+                    "matches": []})
+                positions = [m["position"] for occurrence in occurrences
+                             for m in occurrence["matches"]]
+                base = dict(base)
+                base["highlighted_document"] = self._highlight_positions(
+                    doc_id, positions)
+                base["phrases"] = occurrences
+                results.append(base)
+        results.sort(key=lambda r: (-r["score"], r["doc_id"]))
+        for rank, result in enumerate(results[:k], start=1):
+            result["rank"] = rank
+        return results[:k]
+
 
     def search_with_suggestions(self, query, k=10):
         """Search, and rescue a weak query with its corrected form.

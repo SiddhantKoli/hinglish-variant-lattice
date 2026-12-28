@@ -58,6 +58,28 @@ def format_results(query, results):
     return "\n".join(lines)
 
 
+def format_phrase_results(phrase, results):
+    """Readable phrase trace: the span, and each word that formed it."""
+    lines = [f'phrase: "{phrase}" (word order matters, spelling may vary)']
+    if not results:
+        lines.append("  no documents contain that phrase in order")
+    for rank, result in enumerate(results, start=1):
+        span = result["span"]
+        lines.append(
+            f'  {rank}. doc {result["doc_id"]}  score {result["score"]:.4f}'
+            f'  phrase p={result["phrase_probability"]:.2f}'
+            f'  words {span["start"]}-{span["end"]}'
+            f'  "{result["highlighted_document"]}"'
+        )
+        for match in result["matches"]:
+            lines.append(
+                f'       {match["query_term"]} -> '
+                f'{match["document_token"]} at word {match["position"]}'
+                f'  p={match["probability"]:.2f}'
+            )
+    return "\n".join(lines)
+
+
 def format_suggestions(info):
     """Readable did-you-mean lines for the demo's --suggest flag."""
     lines = []
@@ -125,6 +147,13 @@ def build_parser():
     parser.add_argument("--min-coverage", type=float, default=0.0,
                         help="only show docs matching at least this "
                              "fraction of query terms (0-1)")
+    parser.add_argument("--phrase", metavar="TEXT",
+                        help="phrase search: words must occur in this "
+                             "order, spelling variants allowed; "
+                             "overrides --query")
+    parser.add_argument("--max-gap", type=int, default=0,
+                        help="with --phrase or a quoted --query: extra "
+                             "words allowed between phrase words")
     parser.add_argument("--suggest", action="store_true",
                         help="show did-you-mean spellings and, when the "
                              "search is weak, results for the corrected query")
@@ -179,8 +208,16 @@ def run_live(args, docs):
         print(f"added doc {index.add_document(text)}: {text!r}")
     for doc_id in args.remove_ids or []:
         print(f"removed doc {doc_id}: {index.remove_document(doc_id)!r}")
-    results = index.search_explain(args.query, args.k, args.min_coverage)
-    print(format_results(args.query, results))
+    if args.phrase:
+        results = index.search_phrase(args.phrase, args.k, args.max_gap)
+        print(format_phrase_results(args.phrase, results))
+    elif '"' in args.query:
+        results = index.search_query(args.query, args.k, args.max_gap)
+        print(format_results(args.query, results))
+    else:
+        results = index.search_explain(args.query, args.k,
+                                       args.min_coverage)
+        print(format_results(args.query, results))
     if args.query_stats:
         stats = index.query_stats()
         print(f'queries logged: {stats["queries"]}, '
@@ -199,6 +236,10 @@ def main():
 
     if not 0.0 <= args.min_coverage <= 1.0:
         parser.error("--min-coverage must be between 0 and 1")
+    if args.max_gap < 0:
+        parser.error("--max-gap must be at least 0")
+    if args.phrase and args.csv:
+        parser.error("--csv does not apply to --phrase; use --json")
     docs = args.docs or SAMPLE_DOCS
     if args.live:
         run_live(args, docs)
@@ -222,13 +263,20 @@ def main():
         for item in index.popular_terms():
             print(f'{item["term"]} ({item["document_frequency"]}x)')
         return
-    results = index.search_explain(args.query, args.k, args.min_coverage)
-    suggestion_info = index.suggest_query(args.query) if args.suggest else None
-    lattice = index.lattice_for_query(args.query)
+    if args.phrase:
+        results = index.search_phrase(args.phrase, args.k, args.max_gap)
+    elif '"' in args.query:
+        results = index.search_query(args.query, args.k, args.max_gap)
+    else:
+        results = index.search_explain(args.query, args.k,
+                                       args.min_coverage)
+    suggestion_info = (index.suggest_query(args.query)
+                       if args.suggest and not args.phrase else None)
+    lattice = index.lattice_for_query(args.phrase or args.query)
     if args.csv:
         print(format_csv(results))
     elif args.json:
-        payload = {"query": args.query, "results": results}
+        payload = {"query": args.phrase or args.query, "results": results}
         if suggestion_info is not None:
             payload["suggestions"] = suggestion_info
         if args.show_lattice:
@@ -249,7 +297,10 @@ def main():
             for term, variants in lattice.items():
                 shown = ", ".join(f"{v} ({p:.2f})" for v, p in variants)
                 print(f"lattice {term}: {shown}")
-        print(format_results(args.query, results))
+        if args.phrase:
+            print(format_phrase_results(args.phrase, results))
+        else:
+            print(format_results(args.query, results))
         if args.related:
             related = index.related_terms(args.related)
             shown = ", ".join(f'{r["term"]} ({r["score"]:.2f})'
