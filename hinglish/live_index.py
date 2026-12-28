@@ -147,6 +147,21 @@ class LiveIndex:
         self._log(query, len(results))
         return results
 
+    def search_phrase(self, phrase, k=10, max_gap=0,
+                      min_probability=0.3):
+        """Phrase results (word order matters) with stable ids.
+
+        Logged like any other search, with the phrase in quotes, so a
+        phrase that finds nothing shows up in the zero-result list
+        instead of vanishing.
+        """
+        results = self._index.search_phrase(
+            phrase, k, max_gap, min_probability)
+        for result in results:
+            result["doc_id"] = self._stable(result["doc_id"])
+        self._log(f'"{phrase}"', len(results))
+        return results
+
     def search_with_suggestions(self, query, k=10):
         """Did-you-mean rescue, with stable ids throughout."""
         out = self._index.search_with_suggestions(query, k)
