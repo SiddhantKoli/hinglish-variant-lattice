@@ -968,6 +968,22 @@ class BM25Index:
             result["rank"] = rank
         return page
 
+    def term_stats(self, term):
+        """Document frequency, IDF and lattice for one term."""
+        tokens = tokenize(term)
+        if len(tokens) != 1:
+            raise ValueError("term_stats takes one word")
+        word = tokens[0]
+        return {
+            "term": word,
+            "document_frequency": self.document_vocab.get(word, 0),
+            "documents_containing": sum(
+                1 for toks in self.doc_tokens if word in toks),
+            "idf": self._idf(word),
+            "lattice": [[v, p] for v, p in variant_lattice(
+                word, self.budget, self.learned, self.source)],
+        }
+
     def make_snippet(self, doc_id, positions=None, window=6):
         """Short excerpt around matched positions, matches highlighted.
 
