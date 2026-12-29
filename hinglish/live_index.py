@@ -324,6 +324,23 @@ class LiveIndex:
                     entry["text"], entry.get("metadata")))
         return ids
 
+    def diff(self, other):
+        """Added, removed and changed ids versus another LiveIndex."""
+        mine, theirs = self._docs, other._docs
+        return {
+            "added": sorted(set(mine) - set(theirs)),
+            "removed": sorted(set(theirs) - set(mine)),
+            "changed": sorted(i for i in set(mine) & set(theirs)
+                              if mine[i] != theirs[i]),
+        }
+
+    def history_suggestions(self, prefix, limit=5):
+        """Past successful queries starting with prefix, most used first."""
+        counts = Counter(e["query"] for e in self._query_log
+                         if not e["zero_result"]
+                         and e["query"].lower().startswith(prefix.lower()))
+        return [q for q, _n in counts.most_common(limit)]
+
     def stats(self):
         out = self._index.stats()
         out.update({
