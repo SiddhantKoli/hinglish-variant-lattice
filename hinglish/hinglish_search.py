@@ -552,6 +552,39 @@ class BM25Index:
                 best = max(best, query_forms[form] * doc_p)
         return best
 
+    def _phrase_candidates(self, phrase_terms, min_probability):
+        """Candidate hits per phrase term, from the positional index.
+
+        For each term, distinct document words are tested once for a
+        variant match (vocabulary, not corpus), and matching words
+        contribute their stored positions. Returns (per_term,
+        vocabulary_checked) where per_term[i] maps doc_id to sorted
+        [(position, probability), ...]. A document can only contain
+        the phrase if it appears in every term's map, so callers
+        intersect the maps and run the occurrence DP only there.
+        Results are identical to scanning every document: the same
+        _token_match_probability decides, just once per distinct
+        word instead of once per occurrence.
+        """
+        per_term = []
+        vocabulary_checked = 0
+        for term in phrase_terms:
+            hits_by_doc = {}
+            for word in self.document_vocab:
+                vocabulary_checked += 1
+                probability = self._token_match_probability(term, word)
+                if probability < min_probability or probability <= 0:
+                    continue
+                for doc_id, positions in self.positions.get(
+                        word, {}).items():
+                    hits_by_doc.setdefault(doc_id, []).extend(
+                        (position, probability)
+                        for position in positions)
+            for hits in hits_by_doc.values():
+                hits.sort()
+            per_term.append(hits_by_doc)
+        return per_term, vocabulary_checked
+
     def _phrase_occurrence(self, doc_id, phrase_terms, max_gap,
                            min_probability):
         """Best in-order occurrence of a phrase in one document, or None.
