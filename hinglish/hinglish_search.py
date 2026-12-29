@@ -915,10 +915,9 @@ class BM25Index:
                 })
         results.sort(key=lambda r: (r["distance"],
                                     -r["probability"], r["doc_id"]))
-        page = results[offset:offset + k] if offset >= 0 else []
-        for rank, result in enumerate(page, start=offset + 1):
+        for rank, result in enumerate(results[:k], start=1):
             result["rank"] = rank
-        return page
+        return results[:k]
 
     def search_window(self, terms, window=5, k=10,
                       min_probability=0.3):
@@ -963,10 +962,9 @@ class BM25Index:
                         "span_length": span, "positions": chosen,
                     })
         results.sort(key=lambda r: (r["span_length"], r["doc_id"]))
-        page = results[offset:offset + k] if offset >= 0 else []
-        for rank, result in enumerate(page, start=offset + 1):
+        for rank, result in enumerate(results[:k], start=1):
             result["rank"] = rank
-        return page
+        return results[:k]
 
     def term_stats(self, term):
         """Document frequency, IDF and lattice for one term."""
