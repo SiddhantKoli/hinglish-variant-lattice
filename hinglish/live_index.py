@@ -341,6 +341,29 @@ class LiveIndex:
                          and e["query"].lower().startswith(prefix.lower()))
         return [q for q, _n in counts.most_common(limit)]
 
+    def search_with_rescue(self, query, k=10):
+        """Search, and on zero results retry the corrected spelling."""
+        results = self.search_explain(query, k)
+        if results:
+            return {"results": results, "rescued": False,
+                    "corrected_query": None}
+        info = self._index.suggest_query(query)
+        if not info["changed"]:
+            return {"results": [], "rescued": False,
+                    "corrected_query": None}
+        corrected = self.search_explain(info["corrected_query"], k)
+        return {"results": corrected, "rescued": bool(corrected),
+                "corrected_query": info["corrected_query"]}
+
+    def vacuum(self):
+        """Drop orphan metadata and rebuild; returns cleanup counts."""
+        orphans = [i for i in self._metadata if i not in self._docs]
+        for doc_id in orphans:
+            del self._metadata[doc_id]
+        self._rebuild()
+        return {"orphan_metadata_removed": len(orphans),
+                "documents": len(self._docs)}
+
     def stats(self):
         out = self._index.stats()
         out.update({
