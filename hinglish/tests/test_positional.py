@@ -57,3 +57,39 @@ def test_positions_store_one_entry_per_token():
     assert index.positions["hai"][6] == [0, 1, 2]
 
 
+def test_phrase_search_checks_candidates_only():
+    docs = ["kal school jana hai"] + [
+        f"baarish me chhata lena number{i}" for i in range(50)]
+    index = BM25Index(docs, "variant", 4)
+    results = index.search_phrase("school jana")
+    assert [r["doc_id"] for r in results] == [0]
+    scan = index.phrase_scan_stats()
+    assert scan["documents_total"] == 51
+    assert scan["documents_checked"] == 1
+    assert scan["documents_matched"] == 1
+
+
+def test_zero_result_phrase_still_reports_scan():
+    index = BM25Index(DOCS, "variant", 4)
+    assert index.search_phrase("ghar jana") == []
+    scan = index.phrase_scan_stats()
+    assert scan["documents_checked"] == 0
+    assert scan["documents_matched"] == 0
+    assert scan["vocabulary_checked"] > 0
+
+
+def test_plain_mode_positions_stay_exact():
+    index = BM25Index(DOCS, "plain", 4)
+    assert index.search_phrase("gana acha") == []
+    assert [r["doc_id"] for r in index.search_phrase("gaana accha")] == [0]
+
+
+def test_search_query_uses_positional_candidates():
+    index = BM25Index(DOCS, "variant", 4)
+    results = index.search_query('"school jana" kal')
+    assert [r["doc_id"] for r in results] == [2]
+    # Both school documents are candidates; word order rejects one.
+    assert index.phrase_scan_stats()["documents_checked"] == 2
+    assert index.phrase_scan_stats()["documents_matched"] == 1
+
+
