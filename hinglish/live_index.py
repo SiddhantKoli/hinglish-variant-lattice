@@ -172,6 +172,10 @@ class LiveIndex:
         self._log(query, len(results))
         return results
 
+    def phrase_scan_stats(self):
+        """What the last phrase search touched (positional index)."""
+        return self._index.phrase_scan_stats()
+
     def search_with_suggestions(self, query, k=10):
         """Did-you-mean rescue, with stable ids throughout."""
         out = self._index.search_with_suggestions(query, k)
