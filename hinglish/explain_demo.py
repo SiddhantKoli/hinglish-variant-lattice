@@ -221,9 +221,11 @@ def run_live(args, docs):
     if args.phrase:
         results = index.search_phrase(args.phrase, args.k, args.max_gap)
         print(format_phrase_results(args.phrase, results))
+        print(format_phrase_scan(index.phrase_scan_stats()))
     elif '"' in args.query:
         results = index.search_query(args.query, args.k, args.max_gap)
         print(format_results(args.query, results))
+        print(format_phrase_scan(index.phrase_scan_stats()))
     else:
         results = index.search_explain(args.query, args.k,
                                        args.min_coverage)
@@ -296,6 +298,8 @@ def main():
             }
         if args.stats:
             payload["stats"] = index.stats()
+        if args.phrase or '"' in args.query:
+            payload["phrase_scan"] = index.phrase_scan_stats()
         print(json.dumps(payload, indent=2))
     else:
         if args.stats:
@@ -309,8 +313,11 @@ def main():
                 print(f"lattice {term}: {shown}")
         if args.phrase:
             print(format_phrase_results(args.phrase, results))
+            print(format_phrase_scan(index.phrase_scan_stats()))
         else:
             print(format_results(args.query, results))
+            if '"' in args.query:
+                print(format_phrase_scan(index.phrase_scan_stats()))
         if args.related:
             related = index.related_terms(args.related)
             shown = ", ".join(f'{r["term"]} ({r["score"]:.2f})'
