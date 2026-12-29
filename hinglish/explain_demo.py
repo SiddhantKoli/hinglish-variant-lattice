@@ -191,6 +191,10 @@ def build_parser():
     parser.add_argument("--load", metavar="PATH",
                         help="with --live: load a saved index instead "
                              "of the sample documents")
+    parser.add_argument("--facets", action="store_true",
+                        help="show frequent words across the results")
+    parser.add_argument("--duplicates", action="store_true",
+                        help="with --live: show duplicate document pairs")
     parser.add_argument("--query-stats", action="store_true",
                         help="with --live: show query log totals and "
                              "zero-result queries")
@@ -200,6 +204,18 @@ def build_parser():
     output.add_argument("--csv", action="store_true",
                         help="print one CSV row per result")
     return parser
+
+
+def _is_operator_query(query):
+    return ('"' in query or any(
+        token[:1] in "+-" or token.endswith("*")
+        for token in query.split()))
+
+
+def _print_facets(index, results):
+    shown = ", ".join(f'{f["term"]} ({f["documents"]})'
+                      for f in index.facets(results))
+    print(f"facets: {shown or 'nothing'}")
 
 
 def run_live(args, docs):
@@ -222,14 +238,25 @@ def run_live(args, docs):
         results = index.search_phrase(args.phrase, args.k, args.max_gap)
         print(format_phrase_results(args.phrase, results))
         print(format_phrase_scan(index.phrase_scan_stats()))
-    elif '"' in args.query:
+    elif _is_operator_query(args.query):
         results = index.search_query(args.query, args.k, args.max_gap)
         print(format_results(args.query, results))
-        print(format_phrase_scan(index.phrase_scan_stats()))
+        if '"' in args.query:
+            print(format_phrase_scan(index.phrase_scan_stats()))
     else:
         results = index.search_explain(args.query, args.k,
                                        args.min_coverage)
         print(format_results(args.query, results))
+    if args.facets:
+        _print_facets(index, results)
+    if args.duplicates:
+        pairs = index.find_duplicates()
+        if pairs:
+            for pair in pairs:
+                print(f'duplicate docs {pair["doc_ids"]}: '
+                      f'{pair["similarity"]:.0%} same words')
+        else:
+            print("no duplicate documents")
     if args.query_stats:
         stats = index.query_stats()
         print(f'queries logged: {stats["queries"]}, '
@@ -277,7 +304,7 @@ def main():
         return
     if args.phrase:
         results = index.search_phrase(args.phrase, args.k, args.max_gap)
-    elif '"' in args.query:
+    elif _is_operator_query(args.query):
         results = index.search_query(args.query, args.k, args.max_gap)
     else:
         results = index.search_explain(args.query, args.k,
@@ -318,6 +345,8 @@ def main():
             print(format_results(args.query, results))
             if '"' in args.query:
                 print(format_phrase_scan(index.phrase_scan_stats()))
+        if args.facets:
+            _print_facets(index, results)
         if args.related:
             related = index.related_terms(args.related)
             shown = ", ".join(f'{r["term"]} ({r["score"]:.2f})'
