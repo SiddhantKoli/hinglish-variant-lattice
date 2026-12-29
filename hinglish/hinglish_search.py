@@ -206,7 +206,20 @@ class BM25Index:
                        if self.base_postings else 1.0),
             "avg_doc_len": self.avgdl,
             "document_vocab": len(self.document_vocab),
+            "positional_forms": len(self.positions),
+            "positional_entries": self.position_entries,
         }
+    def phrase_scan_stats(self):
+        """What the last phrase search actually touched, or None.
+
+        documents_checked is the candidate set after intersecting
+        the positional postings, out of documents_total; the old
+        implementation checked every document. vocabulary_checked
+        counts distinct document words tested for a variant match,
+        which is the remaining per-query cost.
+        """
+        return (dict(self._last_phrase_scan)
+                if self._last_phrase_scan is not None else None)
     def _idf(self,term):
         df=self.df.get(term,0); return math.log(1+(self.N-df+0.5)/(df+0.5)) if df else 0.0
     def _query_terms(self, word):
