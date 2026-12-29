@@ -984,6 +984,15 @@ class BM25Index:
                 word, self.budget, self.learned, self.source)],
         }
 
+    def expand_query(self, query, limit=3):
+        """Related terms that could widen a query, per query term."""
+        expansion = {}
+        for term in tokenize(query):
+            related = self.related_terms(term, limit=limit)
+            if related:
+                expansion[term] = related
+        return expansion
+
     def make_snippet(self, doc_id, positions=None, window=6):
         """Short excerpt around matched positions, matches highlighted.
 
