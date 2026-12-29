@@ -253,6 +253,30 @@ zero-result list.
 
 Phrase search is an opt-in layer on top of the evaluated ranking:
 plain `search` / `search_explain` results and the paper numbers are
-unchanged. Honest limit: phrase matching scans every document's
-tokens, so it is O(corpus) per query — fine for demos and small
-corpora, not yet a positional index.
+unchanged. (The first version scanned every document's tokens;
+the positional index below replaced that.)
+
+## Positional index (2026-12-29)
+
+Phrase search no longer scans every document. The index now stores
+exact word positions (`token -> {doc_id: [positions]}`, one entry
+per document token, so no variant blow-up), resolves spelling
+variants once per distinct document word instead of once per
+occurrence, intersects the candidate documents, and runs the
+word-order check only there. Results are identical to the old
+scan — `tests/test_positional.py` proves that against a brute-force
+oracle in plain, variant, normalize and query-time modes — and
+`index.phrase_scan_stats()` reports what a phrase query actually
+touched: documents checked out of documents total, candidate word
+positions, and word-variant checks. The demo prints that line after
+phrase and quoted-query results, including with `--live`.
+
+    python3 explain_demo.py --phrase "gana acha"
+    python3 explain_demo.py --live --phrase "school jana" \
+        --add-doc "kal school jana hai"
+
+Honest limits: variant matching still costs one check per distinct
+document word per phrase term, so a huge vocabulary is the next
+bottleneck, and common words still produce many candidates. Plain
+ranking and the paper numbers are unchanged; this only changes how
+phrase candidates are found.
