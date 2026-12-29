@@ -23,7 +23,7 @@ Ranking and paper numbers are untouched: this is a wrapper.
 import json
 from collections import Counter
 
-from hinglish_search import BM25Index, QueryVariantIndex
+from hinglish_search import BM25Index, QueryVariantIndex, tokenize
 
 SAVE_VERSION = 1
 MODES = ("plain", "variant", "normalize", "query")
@@ -125,6 +125,50 @@ class LiveIndex:
         return doc_id
 
     # -- search ------------------------------------------------------
+    def remove_documents(self, doc_ids):
+        """Remove many documents with one rebuild; returns removed texts.
+
+        All ids are checked before anything is removed, so a bad id
+        cannot leave the index half-updated.
+        """
+        doc_ids = list(doc_ids)
+        for doc_id in doc_ids:
+            if doc_id not in self._docs:
+                raise KeyError(f"no document with id {doc_id}")
+        removed = [self._docs.pop(doc_id) for doc_id in doc_ids]
+        if removed:
+            self._rebuild()
+        return removed
+
+    def find_duplicates(self, threshold=0.9):
+        """Exact and near-duplicate document pairs, by token overlap.
+
+        Similarity is Jaccard over token sets: 1.0 means the same
+        words (order and punctuation ignored). Pairs at or above
+        threshold are returned, most similar first, with stable ids.
+        A corpus hygiene check, not a ranking change.
+        """
+        if not 0.0 < threshold <= 1.0:
+            raise ValueError("threshold must be in (0, 1]")
+        token_sets = {i: set(tokenize(text))
+                      for i, text in self._docs.items()}
+        pairs = []
+        ids = sorted(token_sets)
+        for left_index, left in enumerate(ids):
+            for right in ids[left_index + 1:]:
+                union = token_sets[left] | token_sets[right]
+                if not union:
+                    continue
+                similarity = len(token_sets[left] & token_sets[right]) / len(union)
+                if similarity >= threshold:
+                    pairs.append({
+                        "doc_ids": [left, right],
+                        "similarity": similarity,
+                        "exact": similarity == 1.0,
+                    })
+        pairs.sort(key=lambda pair: (-pair["similarity"], pair["doc_ids"]))
+        return pairs
+
     def _log(self, query, result_count):
         self._query_log.append({
             "query": query,
