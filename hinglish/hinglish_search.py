@@ -178,6 +178,20 @@ class BM25Index:
         self.document_vocab=Counter(t for toks in self.doc_tokens for t in toks)
         self.index_terms=sum(len(v) for v in self.postings.values())
         self.vocab=len(self.postings)
+        # Positional index for phrase search: exact stored token ->
+        # {doc_id: [positions]}. One entry per document token, so it
+        # adds no variant blow-up; spelling variants are resolved
+        # over the distinct vocabulary at query time (see
+        # _phrase_candidates), not by expanding every position.
+        self.positions={}
+        for doc_id,toks in enumerate(self.doc_tokens):
+            for position,token in enumerate(toks):
+                self.positions.setdefault(token,{}).setdefault(
+                    doc_id,[]).append(position)
+        self.position_entries=sum(
+            len(positions) for per_doc in self.positions.values()
+            for positions in per_doc.values())
+        self._last_phrase_scan=None
     def stats(self):
         """Index size and configuration, for blow-up reporting."""
         return {
