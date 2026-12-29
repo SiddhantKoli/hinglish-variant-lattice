@@ -877,6 +877,53 @@ class BM25Index:
             result["rank"] = rank
         return results[:k]
 
+    def search_window(self, terms, window=5, k=10,
+                      min_probability=0.3):
+        """All terms inside one window of `window` words, any order.
+
+        A looser phrase: every term must appear (variants allowed)
+        within a single span, but neighbours need not be adjacent
+        and order is free. Returns the tightest span per document.
+        """
+        query_terms = tokenize(terms) if isinstance(terms, str) else list(terms)
+        if not query_terms:
+            raise ValueError("terms must not be empty")
+        if window < len(query_terms):
+            raise ValueError("window must fit every term")
+        results = []
+        for doc_id, tokens in enumerate(self.doc_tokens):
+            hits = []
+            for term in query_terms:
+                positions = [i for i, token in enumerate(tokens)
+                             if self._token_match_probability(term, token)
+                             >= min_probability]
+                if not positions:
+                    break
+                hits.append(positions)
+            else:
+                best = None
+                for start in hits[0]:
+                    chosen = [start]
+                    for positions in hits[1:]:
+                        chosen.append(min(
+                            positions, key=lambda p: abs(p - start)))
+                    span = max(chosen) - min(chosen) + 1
+                    if span <= window and (best is None or span < best[0]):
+                        best = (span, sorted(chosen))
+                if best is not None:
+                    span, chosen = best
+                    results.append({
+                        "doc_id": doc_id,
+                        "document": self.docs[doc_id],
+                        "highlighted_document":
+                            self._highlight_positions(doc_id, chosen),
+                        "span_length": span, "positions": chosen,
+                    })
+        results.sort(key=lambda r: (r["span_length"], r["doc_id"]))
+        for rank, result in enumerate(results[:k], start=1):
+            result["rank"] = rank
+        return results[:k]
+
     def make_snippet(self, doc_id, positions=None, window=6):
         """Short excerpt around matched positions, matches highlighted.
 
