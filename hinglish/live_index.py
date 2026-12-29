@@ -51,6 +51,7 @@ class LiveIndex:
         self.source = source
         self.learned_map = learned_map
         self._docs = {}          # stable id -> text, insertion ordered
+        self._metadata = {}      # stable id -> {field: value}
         self._next_id = 0
         self._query_log = []     # {"query", "results", "zero_result"}
         for doc in docs or []:
@@ -91,10 +92,12 @@ class LiveIndex:
             raise KeyError(f"no document with id {doc_id}")
         return self._docs[doc_id]
 
-    def add_document(self, text):
+    def add_document(self, text, metadata=None):
         """Add one document; returns its new stable id."""
         doc_id = self._next_id
         self._docs[doc_id] = _check_text(text)
+        if metadata:
+            self._metadata[doc_id] = dict(metadata)
         self._next_id += 1
         self._rebuild()
         return doc_id
@@ -115,6 +118,7 @@ class LiveIndex:
         if doc_id not in self._docs:
             raise KeyError(f"no document with id {doc_id}")
         removed = self._docs.pop(doc_id)
+        self._metadata.pop(doc_id, None)
         self._rebuild()
         return removed
 
@@ -127,6 +131,24 @@ class LiveIndex:
         return doc_id
 
     # -- search ------------------------------------------------------
+    def set_metadata(self, doc_id, metadata):
+        """Attach fields (author, tag, source...) to a document."""
+        if doc_id not in self._docs:
+            raise KeyError(f"no document with id {doc_id}")
+        self._metadata[doc_id] = dict(metadata)
+        return dict(self._metadata[doc_id])
+
+    def get_metadata(self, doc_id):
+        if doc_id not in self._docs:
+            raise KeyError(f"no document with id {doc_id}")
+        return dict(self._metadata.get(doc_id, {}))
+
+    def filter_by_metadata(self, results, **fields):
+        """Keep results whose metadata matches every field=value."""
+        return [r for r in results
+                if all(self._metadata.get(r["doc_id"], {}).get(k) == v
+                       for k, v in fields.items())]
+
     def remove_documents(self, doc_ids):
         """Remove many documents with one rebuild; returns removed texts.
 
@@ -138,6 +160,8 @@ class LiveIndex:
             if doc_id not in self._docs:
                 raise KeyError(f"no document with id {doc_id}")
         removed = [self._docs.pop(doc_id) for doc_id in doc_ids]
+        for doc_id in doc_ids:
+            self._metadata.pop(doc_id, None)
         if removed:
             self._rebuild()
         return removed
