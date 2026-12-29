@@ -93,3 +93,16 @@ def test_search_query_uses_positional_candidates():
     assert index.phrase_scan_stats()["documents_matched"] == 1
 
 
+def test_live_index_phrase_scan_stats_and_stable_ids():
+    index = LiveIndex(DOCS, mode="variant", budget=4)
+    index.remove_document(0)
+    results = index.search_phrase("school jana")
+    assert [r["doc_id"] for r in results] == [2]
+    scan = index.phrase_scan_stats()
+    assert scan["documents_total"] == len(DOCS) - 1
+    assert scan["documents_checked"] == 2
+    assert scan["documents_matched"] == 1
+
+
+def test_phrase_scan_stats_none_before_any_phrase():
+    assert BM25Index(DOCS, "variant", 4).phrase_scan_stats() is None
