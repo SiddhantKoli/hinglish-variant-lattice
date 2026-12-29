@@ -20,6 +20,8 @@ evaluated code path, at the cost of an O(corpus) rebuild per change.
 Fine for demos and small corpora; a segmented index is future work.
 Ranking and paper numbers are untouched: this is a wrapper.
 """
+import csv
+import io
 import json
 from collections import Counter
 
@@ -248,6 +250,29 @@ class LiveIndex:
             "zero_result_list": sorted(set(zero)),
             "top_queries": counts.most_common(5),
         }
+
+    def make_snippet(self, doc_id, positions=None, window=6):
+        """Snippet for a stable id (see BM25Index.make_snippet)."""
+        if doc_id not in self._docs:
+            raise KeyError(f"no document with id {doc_id}")
+        return self._index.make_snippet(
+            self._ids.index(doc_id), positions, window)
+
+    def facets(self, results, limit=10):
+        """Result-set facets; results carry stable ids here."""
+        positions = [{"doc_id": self._ids.index(r["doc_id"])}
+                     for r in results if r["doc_id"] in self._docs]
+        return self._index.facets(positions, limit)
+
+    def export_query_log_csv(self):
+        """Query log as CSV text, zero-result rows included."""
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(["query", "results", "zero_result"])
+        for entry in self._query_log:
+            writer.writerow([entry["query"], entry["results"],
+                             str(entry["zero_result"]).lower()])
+        return buffer.getvalue()
 
     def stats(self):
         out = self._index.stats()
