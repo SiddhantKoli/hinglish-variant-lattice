@@ -798,12 +798,18 @@ class BM25Index:
         self._check_phrase_args(max_gap, min_probability)
         parsed = parse_query(query)
         if not (parsed["phrases"] or parsed["required_terms"]
-                or parsed["excluded_terms"] or parsed["wildcard_terms"]):
+                or parsed["excluded_terms"] or parsed["wildcard_terms"]
+                or parsed["fuzzy_terms"] or parsed["or_groups"]
+                or parsed["boosts"]):
             return self.search_explain(query, k)
         if k < 1:
             return []
         expanded = [item["term"] for prefix in parsed["wildcard_terms"]
                     for item in self.complete_prefix(prefix, limit=20)]
+        expanded += [item["term"] for term in parsed["fuzzy_terms"]
+                     for item in self.suggest_terms(term, limit=5)]
+        expanded += [term for group in parsed["or_groups"]
+                     for term in group]
         all_terms = (parsed["terms"] + parsed["required_terms"] + expanded
                      + [term for phrase in parsed["phrases"]
                         for term in phrase])
@@ -825,7 +831,11 @@ class BM25Index:
                    for term in parsed["required_terms"])
             and not any(self._doc_matches_term(doc_id, term,
                                                min_probability)
-                        for term in parsed["excluded_terms"])}
+                        for term in parsed["excluded_terms"])
+            and all(any(self._doc_matches_term(doc_id, term,
+                                               min_probability)
+                        for term in group)
+                    for group in parsed["or_groups"])}
         results = []
         for doc_id in sorted(candidate_docs):
             occurrences = [matches[doc_id] for matches in per_phrase]
@@ -844,6 +854,10 @@ class BM25Index:
             base["required_terms"] = parsed["required_terms"]
             base["excluded_terms"] = parsed["excluded_terms"]
             base["wildcard_expansions"] = expanded
+            for term, weight in parsed["boosts"].items():
+                if self._doc_matches_term(doc_id, term, min_probability):
+                    base["score"] *= weight
+            base["boosts"] = parsed["boosts"]
             results.append(base)
         results.sort(key=lambda r: (-r["score"], r["doc_id"]))
         for rank, result in enumerate(results[:k], start=1):
