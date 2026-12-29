@@ -832,6 +832,50 @@ class BM25Index:
         return results[:k]
 
 
+    def make_snippet(self, doc_id, positions=None, window=6):
+        """Short excerpt around matched positions, matches highlighted.
+
+        Long documents should not flood a results page: the snippet
+        keeps `window` words either side of the first match and marks
+        truncation with an ellipsis. Positions count tokens, as in
+        phrase search.
+        """
+        if window < 0:
+            raise ValueError("window>=0")
+        tokens = list(re.finditer(r"[A-Za-z0-9]+", self.docs[doc_id]))
+        if not tokens:
+            return self.docs[doc_id]
+        wanted = set(positions or [])
+        centre = min(wanted) if wanted else 0
+        start = max(0, centre - window)
+        end = min(len(tokens), centre + window + 1)
+        parts = []
+        for index in range(start, end):
+            token = tokens[index].group(0)
+            parts.append(f"**{token}**" if index in wanted else token)
+        snippet = " ".join(parts)
+        if start:
+            snippet = "... " + snippet
+        if end < len(tokens):
+            snippet += " ..."
+        return snippet
+
+    def facets(self, results, limit=10):
+        """Frequent document words across a result set, for filtering.
+
+        Counts documents, not occurrences, so one long document
+        cannot dominate. Feed it search_explain/search_query results;
+        it reads their doc_ids only.
+        """
+        if limit < 1:
+            raise ValueError("limit>=1")
+        counts = Counter()
+        for result in results:
+            counts.update(set(self.doc_tokens[result["doc_id"]]))
+        ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        return [{"term": term, "documents": count}
+                for term, count in ranked[:limit]]
+
     def search_with_suggestions(self, query, k=10):
         """Search, and rescue a weak query with its corrected form.
 
