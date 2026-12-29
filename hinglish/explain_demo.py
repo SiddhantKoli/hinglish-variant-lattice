@@ -191,6 +191,13 @@ def build_parser():
     parser.add_argument("--load", metavar="PATH",
                         help="with --live: load a saved index instead "
                              "of the sample documents")
+    parser.add_argument("--near", nargs=2, metavar=("WORD", "WORD"),
+                        help="proximity search: two words close together")
+    parser.add_argument("--distance", type=int, default=3,
+                        help="with --near: max words apart")
+    parser.add_argument("--window", type=int, default=0,
+                        help="window search: all query words within "
+                             "this many words, any order")
     parser.add_argument("--facets", action="store_true",
                         help="show frequent words across the results")
     parser.add_argument("--duplicates", action="store_true",
@@ -301,6 +308,21 @@ def main():
     if args.popular:
         for item in index.popular_terms():
             print(f'{item["term"]} ({item["document_frequency"]}x)')
+        return
+    if args.near:
+        results = index.search_near(args.near[0], args.near[1],
+                                    args.distance, args.k)
+        for r in results:
+            print(f'  {r["rank"]}. doc {r["doc_id"]}  '
+                  f'distance {r["distance"]}  '
+                  f'"{r["highlighted_document"]}"')
+        return
+    if args.window:
+        results = index.search_window(args.query, args.window, args.k)
+        for r in results:
+            print(f'  {r["rank"]}. doc {r["doc_id"]}  '
+                  f'span {r["span_length"]}  '
+                  f'"{r["highlighted_document"]}"')
         return
     if args.phrase:
         results = index.search_phrase(args.phrase, args.k, args.max_gap)
