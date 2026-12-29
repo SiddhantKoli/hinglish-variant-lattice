@@ -526,6 +526,10 @@ class BM25Index:
     # must match a document token in order, spelling variants still
     # allowed, with at most max_gap extra words between neighbours.
     # It is an opt-in layer; plain search ranking is untouched.
+    # Candidates come from the positional index (exact token ->
+    # positions), with variant matching resolved once per distinct
+    # document word, so a phrase query checks candidate documents
+    # only instead of scanning every document's tokens.
     def _token_match_probability(self, query_term, doc_token):
         """How well one document token can stand for one query term.
 
