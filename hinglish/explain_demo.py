@@ -80,6 +80,16 @@ def format_phrase_results(phrase, results):
     return "\n".join(lines)
 
 
+def format_phrase_scan(stats):
+    """One line proving the positional index skipped most documents."""
+    if not stats:
+        return ""
+    return (f'  positional index: checked {stats["documents_checked"]} '
+            f'of {stats["documents_total"]} documents '
+            f'({stats["candidate_positions"]} candidate word positions, '
+            f'{stats["vocabulary_checked"]} word-variant checks)')
+
+
 def format_suggestions(info):
     """Readable did-you-mean lines for the demo's --suggest flag."""
     lines = []
