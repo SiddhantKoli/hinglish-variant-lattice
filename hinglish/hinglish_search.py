@@ -763,28 +763,26 @@ class BM25Index:
                                        for term in phrase]
         explained = {r["doc_id"]: r for r in
                      self.search_explain(" ".join(all_terms), self.N)}
+        per_phrase = [self._phrase_matches(phrase_terms, max_gap,
+                                           min_probability)
+                      for phrase_terms in parsed["phrases"]]
+        candidate_docs = set.intersection(
+            *(set(matches) for matches in per_phrase))
         results = []
-        for doc_id in range(self.N):
-            occurrences = []
-            for phrase_terms in parsed["phrases"]:
-                occurrence = self._phrase_occurrence(
-                    doc_id, phrase_terms, max_gap, min_probability)
-                if occurrence is None:
-                    break
-                occurrences.append(occurrence)
-            else:
-                base = explained.get(doc_id, {
-                    "doc_id": doc_id, "document": self.docs[doc_id],
-                    "score": 0.0, "coverage": 0.0,
-                    "unmatched_terms": list(dict.fromkeys(all_terms)),
-                    "matches": []})
-                positions = [m["position"] for occurrence in occurrences
-                             for m in occurrence["matches"]]
-                base = dict(base)
-                base["highlighted_document"] = self._highlight_positions(
-                    doc_id, positions)
-                base["phrases"] = occurrences
-                results.append(base)
+        for doc_id in sorted(candidate_docs):
+            occurrences = [matches[doc_id] for matches in per_phrase]
+            base = explained.get(doc_id, {
+                "doc_id": doc_id, "document": self.docs[doc_id],
+                "score": 0.0, "coverage": 0.0,
+                "unmatched_terms": list(dict.fromkeys(all_terms)),
+                "matches": []})
+            positions = [m["position"] for occurrence in occurrences
+                         for m in occurrence["matches"]]
+            base = dict(base)
+            base["highlighted_document"] = self._highlight_positions(
+                doc_id, positions)
+            base["phrases"] = occurrences
+            results.append(base)
         results.sort(key=lambda r: (-r["score"], r["doc_id"]))
         for rank, result in enumerate(results[:k], start=1):
             result["rank"] = rank
