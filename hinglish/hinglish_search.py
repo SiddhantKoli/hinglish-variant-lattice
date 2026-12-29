@@ -128,6 +128,9 @@ def _variants_raw(w):
     if w.endswith("a") and len(w)>3: add(w[:-1],.35)
     return out
 
+_LATTICE_CACHE = {}
+
+
 def variant_lattice(w, budget=4, learned=None, source="both"):
     """V(w) = {(v,p)} including identity p=1, capped at budget total.
 
@@ -137,13 +140,19 @@ def variant_lattice(w, budget=4, learned=None, source="both"):
     they compete with rule probabilities for the same budget B.
     """
     if budget<1: raise ValueError("budget>=1")
+    cache_key = (w, budget, source) if not learned else None
+    if cache_key is not None and cache_key in _LATTICE_CACHE:
+        return list(_LATTICE_CACHE[cache_key])
     cand={}
     if source in ("rules","both"): cand.update(_variants_raw(w))
     if source in ("learned","both") and learned:
         for v,p in learned.get(w,[]):
             if v!=w: cand[v]=max(cand.get(v,0),p)
     cand=sorted(cand.items(), key=lambda kv:-kv[1])
-    return [(w,1.0)]+cand[:budget-1]
+    result=[(w,1.0)]+cand[:budget-1]
+    if cache_key is not None:
+        _LATTICE_CACHE[cache_key]=tuple(result)
+    return result
 
 def normalize_token(w, learned_map=None):
     if learned_map and w in learned_map: return learned_map[w]
