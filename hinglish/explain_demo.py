@@ -198,6 +198,10 @@ def build_parser():
     parser.add_argument("--window", type=int, default=0,
                         help="window search: all query words within "
                              "this many words, any order")
+    parser.add_argument("--offset", type=int, default=0,
+                        help="skip this many results (pagination)")
+    parser.add_argument("--max-words", type=int, default=0,
+                        help="only documents with at most this many words")
     parser.add_argument("--facets", action="store_true",
                         help="show frequent words across the results")
     parser.add_argument("--duplicates", action="store_true",
@@ -245,14 +249,17 @@ def run_live(args, docs):
         results = index.search_phrase(args.phrase, args.k, args.max_gap)
         print(format_phrase_results(args.phrase, results))
         print(format_phrase_scan(index.phrase_scan_stats()))
-    elif _is_operator_query(args.query):
-        results = index.search_query(args.query, args.k, args.max_gap)
+    elif _is_operator_query(args.query) or args.max_words:
+        results = index.search_query(args.query, args.k, args.max_gap,
+                                     offset=args.offset,
+                                     max_words=args.max_words or None)
         print(format_results(args.query, results))
         if '"' in args.query:
             print(format_phrase_scan(index.phrase_scan_stats()))
     else:
         results = index.search_explain(args.query, args.k,
-                                       args.min_coverage)
+                                       args.min_coverage,
+                                       offset=args.offset)
         print(format_results(args.query, results))
     if args.facets:
         _print_facets(index, results)
@@ -327,10 +334,13 @@ def main():
     if args.phrase:
         results = index.search_phrase(args.phrase, args.k, args.max_gap)
     elif _is_operator_query(args.query):
-        results = index.search_query(args.query, args.k, args.max_gap)
+        results = index.search_query(args.query, args.k, args.max_gap,
+                                     offset=args.offset,
+                                     max_words=args.max_words or None)
     else:
         results = index.search_explain(args.query, args.k,
-                                       args.min_coverage)
+                                       args.min_coverage,
+                                       offset=args.offset)
     suggestion_info = (index.suggest_query(args.query)
                        if args.suggest and not args.phrase else None)
     lattice = index.lattice_for_query(args.phrase or args.query)
