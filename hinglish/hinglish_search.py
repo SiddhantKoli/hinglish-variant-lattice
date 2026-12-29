@@ -758,6 +758,12 @@ class BM25Index:
             result["rank"] = rank
         return results[:k]
 
+    def _doc_matches_term(self, doc_id, term, min_probability=0.3):
+        """True if any document token can stand for term (variants ok)."""
+        return any(self._token_match_probability(term, token)
+                   >= min_probability
+                   for token in set(self.doc_tokens[doc_id]))
+
     def search_query(self, query, k=10, max_gap=0,
                      min_probability=0.3):
         """Search-box query: quoted phrases must occur, free terms rank.
@@ -765,25 +771,42 @@ class BM25Index:
         ``search_query('"school jana" kal')`` only returns documents
         where "school jana" occurs in order (variants allowed), ranked
         by BM25 over every term, so `kal` lifts documents that also
-        mention it without being required. With no quotes this is
-        exactly search_explain. Each result carries the phrase spans
-        that qualified it, highlighted in place.
+        mention it without being required. `+term` must match and
+        `-term` must not (spelling variants count both ways), and
+        `term*` expands to document words with that prefix. With no
+        quotes or operators this is exactly search_explain.
         """
         self._check_phrase_args(max_gap, min_probability)
         parsed = parse_query(query)
-        if not parsed["phrases"]:
+        if not (parsed["phrases"] or parsed["required_terms"]
+                or parsed["excluded_terms"] or parsed["wildcard_terms"]):
             return self.search_explain(query, k)
         if k < 1:
             return []
-        all_terms = parsed["terms"] + [term for phrase in parsed["phrases"]
-                                       for term in phrase]
+        expanded = [item["term"] for prefix in parsed["wildcard_terms"]
+                    for item in self.complete_prefix(prefix, limit=20)]
+        all_terms = (parsed["terms"] + parsed["required_terms"] + expanded
+                     + [term for phrase in parsed["phrases"]
+                        for term in phrase])
         explained = {r["doc_id"]: r for r in
                      self.search_explain(" ".join(all_terms), self.N)}
         per_phrase = [self._phrase_matches(phrase_terms, max_gap,
                                            min_probability)
                       for phrase_terms in parsed["phrases"]]
-        candidate_docs = set.intersection(
-            *(set(matches) for matches in per_phrase))
+        if per_phrase:
+            candidate_docs = set.intersection(
+                *(set(matches) for matches in per_phrase))
+        elif all_terms:
+            candidate_docs = set(explained)
+        else:
+            candidate_docs = set(range(self.N))
+        candidate_docs = {
+            doc_id for doc_id in candidate_docs
+            if all(self._doc_matches_term(doc_id, term, min_probability)
+                   for term in parsed["required_terms"])
+            and not any(self._doc_matches_term(doc_id, term,
+                                               min_probability)
+                        for term in parsed["excluded_terms"])}
         results = []
         for doc_id in sorted(candidate_docs):
             occurrences = [matches[doc_id] for matches in per_phrase]
@@ -795,9 +818,13 @@ class BM25Index:
             positions = [m["position"] for occurrence in occurrences
                          for m in occurrence["matches"]]
             base = dict(base)
-            base["highlighted_document"] = self._highlight_positions(
-                doc_id, positions)
+            if positions:
+                base["highlighted_document"] = self._highlight_positions(
+                    doc_id, positions)
             base["phrases"] = occurrences
+            base["required_terms"] = parsed["required_terms"]
+            base["excluded_terms"] = parsed["excluded_terms"]
+            base["wildcard_expansions"] = expanded
             results.append(base)
         results.sort(key=lambda r: (-r["score"], r["doc_id"]))
         for rank, result in enumerate(results[:k], start=1):
