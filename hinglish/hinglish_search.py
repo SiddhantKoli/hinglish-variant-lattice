@@ -887,19 +887,14 @@ class BM25Index:
         first_terms, second_terms = tokenize(first), tokenize(second)
         if len(first_terms) != 1 or len(second_terms) != 1:
             raise ValueError("search_near takes one word each side")
+        per_term, _checked = self._phrase_candidates(
+            [first_terms[0], second_terms[0]], min_probability)
         results = []
-        for doc_id, tokens in enumerate(self.doc_tokens):
+        for doc_id in sorted(set(per_term[0]) & set(per_term[1])):
             best = None
-            for i, token in enumerate(tokens):
-                p1 = self._token_match_probability(first_terms[0], token)
-                if p1 < min_probability:
-                    continue
-                for j, other in enumerate(tokens):
+            for i, p1 in per_term[0][doc_id]:
+                for j, p2 in per_term[1][doc_id]:
                     if i == j or abs(i - j) > distance:
-                        continue
-                    p2 = self._token_match_probability(
-                        second_terms[0], other)
-                    if p2 < min_probability:
                         continue
                     pair = (abs(i - j), -p1 * p2, i, j, p1, p2)
                     if best is None or pair < best:
