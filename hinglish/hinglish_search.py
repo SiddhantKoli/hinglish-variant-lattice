@@ -20,13 +20,15 @@ def parse_query(query):
     (spelling variants allowed); free terms only add BM25 score.
     An unmatched quote is an error rather than a silent guess, so a
     typo in the query cannot quietly become a different search.
-    Outside quotes, `+term` is required, `-term` is excluded and
-    `term*` is a prefix wildcard, like a real search box.
+    Outside quotes, `+term` is required, `-term` is excluded,
+    `term*` is a prefix wildcard, `~term` is fuzzy, `a|b` is an
+    either-or group and `term^2` boosts a term, like a search box.
     """
     if query.count('"') % 2:
         raise ValueError('unmatched " in query')
     phrases = []
     terms, required, excluded, wildcards = [], [], [], []
+    fuzzy, or_groups, boosts = [], [], {}
     for index, part in enumerate(query.split('"')):
         if index % 2:
             tokens = tokenize(part)
@@ -40,11 +42,28 @@ def parse_query(query):
                     tokenize(body))
             elif raw.endswith("*") and tokenize(raw[:-1]):
                 wildcards.extend(tokenize(raw[:-1]))
+            elif prefix == "~" and tokenize(body):
+                fuzzy.extend(tokenize(body))
+            elif "|" in raw and len(tokenize(raw.replace("|", " "))) > 1:
+                or_groups.append(tokenize(raw.replace("|", " ")))
+            elif "^" in raw:
+                word, _sep, weight = raw.partition("^")
+                tokens = tokenize(word)
+                try:
+                    value = float(weight)
+                except ValueError:
+                    value = 1.0
+                if tokens and value > 0:
+                    terms.extend(tokens)
+                    boosts[tokens[0]] = value
+                else:
+                    terms.extend(tokenize(raw))
             else:
                 terms.extend(tokenize(raw))
     return {"terms": terms, "phrases": phrases,
             "required_terms": required, "excluded_terms": excluded,
-            "wildcard_terms": wildcards}
+            "wildcard_terms": wildcards, "fuzzy_terms": fuzzy,
+            "or_groups": or_groups, "boosts": boosts}
 
 
 def edit_distance(a, b):
@@ -109,6 +128,9 @@ def _variants_raw(w):
     if w.endswith("a") and len(w)>3: add(w[:-1],.35)
     return out
 
+_LATTICE_CACHE = {}
+
+
 def variant_lattice(w, budget=4, learned=None, source="both"):
     """V(w) = {(v,p)} including identity p=1, capped at budget total.
 
@@ -118,13 +140,19 @@ def variant_lattice(w, budget=4, learned=None, source="both"):
     they compete with rule probabilities for the same budget B.
     """
     if budget<1: raise ValueError("budget>=1")
+    cache_key = (w, budget, source) if not learned else None
+    if cache_key is not None and cache_key in _LATTICE_CACHE:
+        return list(_LATTICE_CACHE[cache_key])
     cand={}
     if source in ("rules","both"): cand.update(_variants_raw(w))
     if source in ("learned","both") and learned:
         for v,p in learned.get(w,[]):
             if v!=w: cand[v]=max(cand.get(v,0),p)
     cand=sorted(cand.items(), key=lambda kv:-kv[1])
-    return [(w,1.0)]+cand[:budget-1]
+    result=[(w,1.0)]+cand[:budget-1]
+    if cache_key is not None:
+        _LATTICE_CACHE[cache_key]=tuple(result)
+    return result
 
 def normalize_token(w, learned_map=None):
     if learned_map and w in learned_map: return learned_map[w]
@@ -499,7 +527,7 @@ class BM25Index:
             token=match.group(0)
             return f"**{token}**" if seen[0] in wanted else token
         return re.sub(r"[A-Za-z0-9]+",mark,self.docs[doc_id])
-    def search_explain(self, query, k=10, min_coverage=0.0):
+    def search_explain(self, query, k=10, min_coverage=0.0, offset=0):
         """Ranked results with the reason each document matched.
 
         Each result is JSON-serialisable: doc_id, document, total score
@@ -529,8 +557,11 @@ class BM25Index:
                                     if t not in matched_terms],
                 "matches": matches,
             })
-            if len(results)>=k: break
-        return results
+            if len(results)>=offset+k: break
+        page=results[offset:offset+k] if offset>=0 else []
+        for rank,result in enumerate(page,start=offset+1):
+            result["rank"]=rank
+        return page
 
     # -- phrase search ------------------------------------------------
     # Bag-of-words BM25 cannot tell "school jana hai" from "jana
@@ -715,7 +746,7 @@ class BM25Index:
             raise ValueError("min_probability must be in (0, 1]")
 
     def search_phrase(self, phrase, k=10, max_gap=0,
-                      min_probability=0.3):
+                      min_probability=0.3, offset=0):
         """Documents containing the phrase in order, variants allowed.
 
         ``search_phrase("gana acha")`` finds "gaana accha hai" but not
@@ -754,9 +785,10 @@ class BM25Index:
             })
         results.sort(key=lambda r: (-r["score"],
                                     -r["phrase_probability"], r["doc_id"]))
-        for rank, result in enumerate(results[:k], start=1):
+        page = results[offset:offset + k] if offset >= 0 else []
+        for rank, result in enumerate(page, start=offset + 1):
             result["rank"] = rank
-        return results[:k]
+        return page
 
     def _doc_matches_term(self, doc_id, term, min_probability=0.3):
         """True if any document token can stand for term (variants ok)."""
@@ -765,7 +797,8 @@ class BM25Index:
                    for token in set(self.doc_tokens[doc_id]))
 
     def search_query(self, query, k=10, max_gap=0,
-                     min_probability=0.3):
+                     min_probability=0.3, offset=0, min_words=0,
+                     max_words=None):
         """Search-box query: quoted phrases must occur, free terms rank.
 
         ``search_query('"school jana" kal')`` only returns documents
@@ -779,12 +812,18 @@ class BM25Index:
         self._check_phrase_args(max_gap, min_probability)
         parsed = parse_query(query)
         if not (parsed["phrases"] or parsed["required_terms"]
-                or parsed["excluded_terms"] or parsed["wildcard_terms"]):
+                or parsed["excluded_terms"] or parsed["wildcard_terms"]
+                or parsed["fuzzy_terms"] or parsed["or_groups"]
+                or parsed["boosts"] or min_words or max_words is not None):
             return self.search_explain(query, k)
         if k < 1:
             return []
         expanded = [item["term"] for prefix in parsed["wildcard_terms"]
                     for item in self.complete_prefix(prefix, limit=20)]
+        expanded += [item["term"] for term in parsed["fuzzy_terms"]
+                     for item in self.suggest_terms(term, limit=5)]
+        expanded += [term for group in parsed["or_groups"]
+                     for term in group]
         all_terms = (parsed["terms"] + parsed["required_terms"] + expanded
                      + [term for phrase in parsed["phrases"]
                         for term in phrase])
@@ -806,7 +845,14 @@ class BM25Index:
                    for term in parsed["required_terms"])
             and not any(self._doc_matches_term(doc_id, term,
                                                min_probability)
-                        for term in parsed["excluded_terms"])}
+                        for term in parsed["excluded_terms"])
+            and min_words <= len(self.doc_tokens[doc_id])
+            and (max_words is None
+                 or len(self.doc_tokens[doc_id]) <= max_words)
+            and all(any(self._doc_matches_term(doc_id, term,
+                                               min_probability)
+                        for term in group)
+                    for group in parsed["or_groups"])}
         results = []
         for doc_id in sorted(candidate_docs):
             occurrences = [matches[doc_id] for matches in per_phrase]
@@ -825,12 +871,148 @@ class BM25Index:
             base["required_terms"] = parsed["required_terms"]
             base["excluded_terms"] = parsed["excluded_terms"]
             base["wildcard_expansions"] = expanded
+            for term, weight in parsed["boosts"].items():
+                if self._doc_matches_term(doc_id, term, min_probability):
+                    base["score"] *= weight
+            base["boosts"] = parsed["boosts"]
             results.append(base)
         results.sort(key=lambda r: (-r["score"], r["doc_id"]))
+        page = results[offset:offset + k] if offset >= 0 else []
+        for rank, result in enumerate(page, start=offset + 1):
+            result["rank"] = rank
+        return page
+
+
+    def search_near(self, first, second, distance=3, k=10,
+                    min_probability=0.3):
+        """Two terms within `distance` words, either order, variants ok.
+
+        Phrase search cares about order; proximity search only cares
+        that the words are close, like NEAR in a real search engine.
+        Each result shows the closest pair and its word distance.
+        """
+        if distance < 1:
+            raise ValueError("distance>=1")
+        first_terms, second_terms = tokenize(first), tokenize(second)
+        if len(first_terms) != 1 or len(second_terms) != 1:
+            raise ValueError("search_near takes one word each side")
+        per_term, _checked = self._phrase_candidates(
+            [first_terms[0], second_terms[0]], min_probability)
+        results = []
+        for doc_id in sorted(set(per_term[0]) & set(per_term[1])):
+            best = None
+            for i, p1 in per_term[0][doc_id]:
+                for j, p2 in per_term[1][doc_id]:
+                    if i == j or abs(i - j) > distance:
+                        continue
+                    pair = (abs(i - j), -p1 * p2, i, j, p1, p2)
+                    if best is None or pair < best:
+                        best = pair
+            if best is not None:
+                gap, _neg, i, j, p1, p2 = best
+                results.append({
+                    "doc_id": doc_id, "document": self.docs[doc_id],
+                    "highlighted_document": self._highlight_positions(
+                        doc_id, [i, j]),
+                    "distance": gap, "positions": [i, j],
+                    "probability": p1 * p2,
+                })
+        results.sort(key=lambda r: (r["distance"],
+                                    -r["probability"], r["doc_id"]))
         for rank, result in enumerate(results[:k], start=1):
             result["rank"] = rank
         return results[:k]
 
+    def search_window(self, terms, window=5, k=10,
+                      min_probability=0.3):
+        """All terms inside one window of `window` words, any order.
+
+        A looser phrase: every term must appear (variants allowed)
+        within a single span, but neighbours need not be adjacent
+        and order is free. Returns the tightest span per document.
+        """
+        query_terms = tokenize(terms) if isinstance(terms, str) else list(terms)
+        if not query_terms:
+            raise ValueError("terms must not be empty")
+        if window < len(query_terms):
+            raise ValueError("window must fit every term")
+        results = []
+        for doc_id, tokens in enumerate(self.doc_tokens):
+            hits = []
+            for term in query_terms:
+                positions = [i for i, token in enumerate(tokens)
+                             if self._token_match_probability(term, token)
+                             >= min_probability]
+                if not positions:
+                    break
+                hits.append(positions)
+            else:
+                best = None
+                for start in hits[0]:
+                    chosen = [start]
+                    for positions in hits[1:]:
+                        chosen.append(min(
+                            positions, key=lambda p: abs(p - start)))
+                    span = max(chosen) - min(chosen) + 1
+                    if span <= window and (best is None or span < best[0]):
+                        best = (span, sorted(chosen))
+                if best is not None:
+                    span, chosen = best
+                    results.append({
+                        "doc_id": doc_id,
+                        "document": self.docs[doc_id],
+                        "highlighted_document":
+                            self._highlight_positions(doc_id, chosen),
+                        "span_length": span, "positions": chosen,
+                    })
+        results.sort(key=lambda r: (r["span_length"], r["doc_id"]))
+        for rank, result in enumerate(results[:k], start=1):
+            result["rank"] = rank
+        return results[:k]
+
+    def term_stats(self, term):
+        """Document frequency, IDF and lattice for one term."""
+        tokens = tokenize(term)
+        if len(tokens) != 1:
+            raise ValueError("term_stats takes one word")
+        word = tokens[0]
+        return {
+            "term": word,
+            "document_frequency": self.document_vocab.get(word, 0),
+            "documents_containing": sum(
+                1 for toks in self.doc_tokens if word in toks),
+            "idf": self._idf(word),
+            "lattice": [[v, p] for v, p in variant_lattice(
+                word, self.budget, self.learned, self.source)],
+        }
+
+    def expand_query(self, query, limit=3):
+        """Related terms that could widen a query, per query term."""
+        expansion = {}
+        for term in tokenize(query):
+            related = self.related_terms(term, limit=limit)
+            if not related:
+                for variant, _p in variant_lattice(
+                        term, self.budget, self.learned, self.source)[1:]:
+                    related = self.related_terms(variant, limit=limit)
+                    if related:
+                        break
+            if related:
+                expansion[term] = related
+        return expansion
+
+    def cooccurrence(self, limit=20):
+        """Strongest word pairs sharing a document, for exploration."""
+        counts = Counter()
+        for tokens in self.doc_tokens:
+            unique = sorted(set(tokens))
+            for i, first in enumerate(unique):
+                for second in unique[i + 1:]:
+                    counts[(first, second)] += 1
+        ranked = sorted(counts.items(),
+                        key=lambda item: (-item[1], item[0]))
+        return [{"terms": list(pair), "documents": count}
+                for pair, count in ranked[:limit]]
 
     def make_snippet(self, doc_id, positions=None, window=6):
         """Short excerpt around matched positions, matches highlighted.

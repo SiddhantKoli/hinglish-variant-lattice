@@ -191,6 +191,21 @@ def build_parser():
     parser.add_argument("--load", metavar="PATH",
                         help="with --live: load a saved index instead "
                              "of the sample documents")
+    parser.add_argument("--near", nargs=2, metavar=("WORD", "WORD"),
+                        help="proximity search: two words close together")
+    parser.add_argument("--distance", type=int, default=3,
+                        help="with --near: max words apart")
+    parser.add_argument("--window", type=int, default=0,
+                        help="window search: all query words within "
+                             "this many words, any order")
+    parser.add_argument("--offset", type=int, default=0,
+                        help="skip this many results (pagination)")
+    parser.add_argument("--max-words", type=int, default=0,
+                        help="only documents with at most this many words")
+    parser.add_argument("--expand", action="store_true",
+                        help="show related terms that could widen the query")
+    parser.add_argument("--cooccurrence", action="store_true",
+                        help="show strongest word pairs in the documents")
     parser.add_argument("--facets", action="store_true",
                         help="show frequent words across the results")
     parser.add_argument("--duplicates", action="store_true",
@@ -238,14 +253,17 @@ def run_live(args, docs):
         results = index.search_phrase(args.phrase, args.k, args.max_gap)
         print(format_phrase_results(args.phrase, results))
         print(format_phrase_scan(index.phrase_scan_stats()))
-    elif _is_operator_query(args.query):
-        results = index.search_query(args.query, args.k, args.max_gap)
+    elif _is_operator_query(args.query) or args.max_words:
+        results = index.search_query(args.query, args.k, args.max_gap,
+                                     offset=args.offset,
+                                     max_words=args.max_words or None)
         print(format_results(args.query, results))
         if '"' in args.query:
             print(format_phrase_scan(index.phrase_scan_stats()))
     else:
         results = index.search_explain(args.query, args.k,
-                                       args.min_coverage)
+                                       args.min_coverage,
+                                       offset=args.offset)
         print(format_results(args.query, results))
     if args.facets:
         _print_facets(index, results)
@@ -302,13 +320,31 @@ def main():
         for item in index.popular_terms():
             print(f'{item["term"]} ({item["document_frequency"]}x)')
         return
+    if args.near:
+        results = index.search_near(args.near[0], args.near[1],
+                                    args.distance, args.k)
+        for r in results:
+            print(f'  {r["rank"]}. doc {r["doc_id"]}  '
+                  f'distance {r["distance"]}  '
+                  f'"{r["highlighted_document"]}"')
+        return
+    if args.window:
+        results = index.search_window(args.query, args.window, args.k)
+        for r in results:
+            print(f'  {r["rank"]}. doc {r["doc_id"]}  '
+                  f'span {r["span_length"]}  '
+                  f'"{r["highlighted_document"]}"')
+        return
     if args.phrase:
         results = index.search_phrase(args.phrase, args.k, args.max_gap)
     elif _is_operator_query(args.query):
-        results = index.search_query(args.query, args.k, args.max_gap)
+        results = index.search_query(args.query, args.k, args.max_gap,
+                                     offset=args.offset,
+                                     max_words=args.max_words or None)
     else:
         results = index.search_explain(args.query, args.k,
-                                       args.min_coverage)
+                                       args.min_coverage,
+                                       offset=args.offset)
     suggestion_info = (index.suggest_query(args.query)
                        if args.suggest and not args.phrase else None)
     lattice = index.lattice_for_query(args.phrase or args.query)
@@ -347,6 +383,14 @@ def main():
                 print(format_phrase_scan(index.phrase_scan_stats()))
         if args.facets:
             _print_facets(index, results)
+        if args.expand:
+            for term, related in index.expand_query(args.query).items():
+                shown = ", ".join(r["term"] for r in related)
+                print(f'expand "{term}": {shown}')
+        if args.cooccurrence:
+            for pair in index.cooccurrence(limit=5):
+                print(f'pair {" + ".join(pair["terms"])}: '
+                      f'{pair["documents"]} documents')
         if args.related:
             related = index.related_terms(args.related)
             shown = ", ".join(f'{r["term"]} ({r["score"]:.2f})'

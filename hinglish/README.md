@@ -299,3 +299,23 @@ Search-box operators and corpus tools (also 2026-12-29):
 
     python3 explain_demo.py --query "gana +accha -phone" --facets
     python3 explain_demo.py --live --query "scho*" --duplicates
+
+More search and corpus tools (also 2026-12-29):
+
+- `search_near(a, b, distance)` proximity search, either order,
+  variants allowed, positional candidates only.
+- `search_window(terms, window)` all terms inside one span, any order.
+- Operators: `~term` fuzzy, `a|b` either-or, `term^2` boost, plus
+  pagination (`offset=`) and document-length filters
+  (`min_words=` / `max_words=`) on `search_query`.
+- `term_stats(term)`, `expand_query(query)`, `cooccurrence()`.
+- Living index: document metadata with filtering and persistence,
+  JSONL import/export, `diff(other)`, query-history suggestions,
+  zero-result rescue, `vacuum()`, live near/window search.
+- `benchmark.py` is a labelled synthetic timing check, not a
+  real-corpus latency claim.
+
+    python3 explain_demo.py --near gana acha --distance 3
+    python3 explain_demo.py --query "gana acha" --window 3
+    python3 explain_demo.py --query "~scool" --facets
+    python3 benchmark.py

@@ -51,6 +51,7 @@ class LiveIndex:
         self.source = source
         self.learned_map = learned_map
         self._docs = {}          # stable id -> text, insertion ordered
+        self._metadata = {}      # stable id -> {field: value}
         self._next_id = 0
         self._query_log = []     # {"query", "results", "zero_result"}
         for doc in docs or []:
@@ -91,10 +92,12 @@ class LiveIndex:
             raise KeyError(f"no document with id {doc_id}")
         return self._docs[doc_id]
 
-    def add_document(self, text):
+    def add_document(self, text, metadata=None):
         """Add one document; returns its new stable id."""
         doc_id = self._next_id
         self._docs[doc_id] = _check_text(text)
+        if metadata:
+            self._metadata[doc_id] = dict(metadata)
         self._next_id += 1
         self._rebuild()
         return doc_id
@@ -115,6 +118,7 @@ class LiveIndex:
         if doc_id not in self._docs:
             raise KeyError(f"no document with id {doc_id}")
         removed = self._docs.pop(doc_id)
+        self._metadata.pop(doc_id, None)
         self._rebuild()
         return removed
 
@@ -127,6 +131,24 @@ class LiveIndex:
         return doc_id
 
     # -- search ------------------------------------------------------
+    def set_metadata(self, doc_id, metadata):
+        """Attach fields (author, tag, source...) to a document."""
+        if doc_id not in self._docs:
+            raise KeyError(f"no document with id {doc_id}")
+        self._metadata[doc_id] = dict(metadata)
+        return dict(self._metadata[doc_id])
+
+    def get_metadata(self, doc_id):
+        if doc_id not in self._docs:
+            raise KeyError(f"no document with id {doc_id}")
+        return dict(self._metadata.get(doc_id, {}))
+
+    def filter_by_metadata(self, results, **fields):
+        """Keep results whose metadata matches every field=value."""
+        return [r for r in results
+                if all(self._metadata.get(r["doc_id"], {}).get(k) == v
+                       for k, v in fields.items())]
+
     def remove_documents(self, doc_ids):
         """Remove many documents with one rebuild; returns removed texts.
 
@@ -138,6 +160,8 @@ class LiveIndex:
             if doc_id not in self._docs:
                 raise KeyError(f"no document with id {doc_id}")
         removed = [self._docs.pop(doc_id) for doc_id in doc_ids]
+        for doc_id in doc_ids:
+            self._metadata.pop(doc_id, None)
         if removed:
             self._rebuild()
         return removed
@@ -218,6 +242,22 @@ class LiveIndex:
         self._log(query, len(results))
         return results
 
+    def search_near(self, first, second, distance=3, k=10):
+        """Proximity search with stable ids."""
+        results = self._index.search_near(first, second, distance, k)
+        for result in results:
+            result["doc_id"] = self._stable(result["doc_id"])
+        self._log(f"{first} NEAR/{distance} {second}", len(results))
+        return results
+
+    def search_window(self, terms, window=5, k=10):
+        """Window search with stable ids."""
+        results = self._index.search_window(terms, window, k)
+        for result in results:
+            result["doc_id"] = self._stable(result["doc_id"])
+        self._log(f"WINDOW/{window} {terms}", len(results))
+        return results
+
     def phrase_scan_stats(self):
         """What the last phrase search touched (positional index)."""
         return self._index.phrase_scan_stats()
@@ -274,6 +314,72 @@ class LiveIndex:
                              str(entry["zero_result"]).lower()])
         return buffer.getvalue()
 
+    def export_jsonl(self):
+        """Documents as JSON lines: id, text, metadata per line."""
+        return "".join(json.dumps(
+            {"id": i, "text": t, "metadata": self._metadata.get(i, {})},
+            ensure_ascii=False) + "\n" for i, t in self._docs.items())
+
+    def import_jsonl(self, text):
+        """Add documents from JSON lines; returns new stable ids.
+
+        Each line is {"text": ..., "metadata": {...}} (metadata
+        optional) or a plain string. Ids in the file are ignored:
+        imported documents always get fresh stable ids.
+        """
+        ids = []
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            entry = json.loads(line)
+            if isinstance(entry, str):
+                ids.append(self.add_document(entry))
+            else:
+                ids.append(self.add_document(
+                    entry["text"], entry.get("metadata")))
+        return ids
+
+    def diff(self, other):
+        """Added, removed and changed ids versus another LiveIndex."""
+        mine, theirs = self._docs, other._docs
+        return {
+            "added": sorted(set(mine) - set(theirs)),
+            "removed": sorted(set(theirs) - set(mine)),
+            "changed": sorted(i for i in set(mine) & set(theirs)
+                              if mine[i] != theirs[i]),
+        }
+
+    def history_suggestions(self, prefix, limit=5):
+        """Past successful queries starting with prefix, most used first."""
+        counts = Counter(e["query"] for e in self._query_log
+                         if not e["zero_result"]
+                         and e["query"].lower().startswith(prefix.lower()))
+        return [q for q, _n in counts.most_common(limit)]
+
+    def search_with_rescue(self, query, k=10):
+        """Search, and on zero results retry the corrected spelling."""
+        results = self.search_explain(query, k)
+        if results:
+            return {"results": results, "rescued": False,
+                    "corrected_query": None}
+        info = self._index.suggest_query(query)
+        if not info["changed"]:
+            return {"results": [], "rescued": False,
+                    "corrected_query": None}
+        corrected = self.search_explain(info["corrected_query"], k)
+        return {"results": corrected, "rescued": bool(corrected),
+                "corrected_query": info["corrected_query"]}
+
+    def vacuum(self):
+        """Drop orphan metadata and rebuild; returns cleanup counts."""
+        orphans = [i for i in self._metadata if i not in self._docs]
+        for doc_id in orphans:
+            del self._metadata[doc_id]
+        self._rebuild()
+        return {"orphan_metadata_removed": len(orphans),
+                "documents": len(self._docs)}
+
     def stats(self):
         out = self._index.stats()
         out.update({
@@ -297,7 +403,8 @@ class LiveIndex:
                 "learned_map": self.learned_map,
             },
             "next_id": self._next_id,
-            "documents": [{"id": i, "text": t}
+            "documents": [{"id": i, "text": t,
+                           "metadata": self._metadata.get(i, {})}
                           for i, t in self._docs.items()],
             "query_log": self._query_log,
         }
@@ -338,6 +445,8 @@ class LiveIndex:
                 raise ValueError(f"duplicate document id in save: {doc_id}")
             seen.add(doc_id)
             index._docs[doc_id] = _check_text(entry["text"])
+            if entry.get("metadata"):
+                index._metadata[doc_id] = dict(entry["metadata"])
         index._next_id = max(payload.get("next_id", 0),
                              (max(seen) + 1) if seen else 0)
         index._query_log = [dict(e) for e in payload.get("query_log", [])]
