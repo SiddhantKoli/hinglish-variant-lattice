@@ -61,10 +61,14 @@ def test_phrase_highlight_only_marks_the_span():
 
 
 def test_parse_query_splits_quoted_phrases():
-    assert parse_query('"school jana" kal') == {
-        "terms": ["kal"], "phrases": [["school", "jana"]]}
-    assert parse_query("gana acha") == {
-        "terms": ["gana", "acha"], "phrases": []}
+    parsed = parse_query('"school jana" kal')
+    assert parsed["terms"] == ["kal"]
+    assert parsed["phrases"] == [["school", "jana"]]
+    assert parse_query("gana acha")["terms"] == ["gana", "acha"]
+    operators = parse_query('gana +accha -phone scho* "kal jana"')
+    assert operators["required_terms"] == ["accha"]
+    assert operators["excluded_terms"] == ["phone"]
+    assert operators["wildcard_terms"] == ["scho"]
     try:
         parse_query('"school jana')
         raise AssertionError("expected ValueError")

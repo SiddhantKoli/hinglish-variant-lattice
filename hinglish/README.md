@@ -253,6 +253,49 @@ zero-result list.
 
 Phrase search is an opt-in layer on top of the evaluated ranking:
 plain `search` / `search_explain` results and the paper numbers are
-unchanged. Honest limit: phrase matching scans every document's
-tokens, so it is O(corpus) per query — fine for demos and small
-corpora, not yet a positional index.
+unchanged. (The first version scanned every document's tokens;
+the positional index below replaced that.)
+
+## Positional index (2026-12-29)
+
+Phrase search no longer scans every document. The index now stores
+exact word positions (`token -> {doc_id: [positions]}`, one entry
+per document token, so no variant blow-up), resolves spelling
+variants once per distinct document word instead of once per
+occurrence, intersects the candidate documents, and runs the
+word-order check only there. Results are identical to the old
+scan — `tests/test_positional.py` proves that against a brute-force
+oracle in plain, variant, normalize and query-time modes — and
+`index.phrase_scan_stats()` reports what a phrase query actually
+touched: documents checked out of documents total, candidate word
+positions, and word-variant checks. The demo prints that line after
+phrase and quoted-query results, including with `--live`.
+
+    python3 explain_demo.py --phrase "gana acha"
+    python3 explain_demo.py --live --phrase "school jana" \
+        --add-doc "kal school jana hai"
+
+Honest limits: variant matching still costs one check per distinct
+document word per phrase term, so a huge vocabulary is the next
+bottleneck, and common words still produce many candidates. Plain
+ranking and the paper numbers are unchanged; this only changes how
+phrase candidates are found.
+
+Search-box operators and corpus tools (also 2026-12-29):
+
+- `search_query` understands `+term` (must match), `-term` (must
+  not match) and `term*` (prefix wildcard expanded to document
+  words). Spelling variants count both ways: `-acha` excludes a
+  document containing `accha`.
+- `make_snippet(doc_id, positions, window)` excerpts around a match
+  with the matched words highlighted; `facets(results)` counts
+  frequent words across a result set for filtering.
+- Living index: `remove_documents(ids)` batch-removes atomically,
+  `find_duplicates()` reports exact/near-duplicate pairs by token
+  overlap, `export_query_log_csv()` dumps the query log including
+  zero-result rows, and snippets/facets work with stable ids.
+- Demo: operators work in `--query`, plus `--facets` and
+  `--live --duplicates`.
+
+    python3 explain_demo.py --query "gana +accha -phone" --facets
+    python3 explain_demo.py --live --query "scho*" --duplicates

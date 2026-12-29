@@ -20,19 +20,31 @@ def parse_query(query):
     (spelling variants allowed); free terms only add BM25 score.
     An unmatched quote is an error rather than a silent guess, so a
     typo in the query cannot quietly become a different search.
+    Outside quotes, `+term` is required, `-term` is excluded and
+    `term*` is a prefix wildcard, like a real search box.
     """
     if query.count('"') % 2:
         raise ValueError('unmatched " in query')
     phrases = []
-    free_text = []
+    terms, required, excluded, wildcards = [], [], [], []
     for index, part in enumerate(query.split('"')):
         if index % 2:
             tokens = tokenize(part)
             if tokens:
                 phrases.append(tokens)
-        else:
-            free_text.append(part)
-    return {"terms": tokenize(" ".join(free_text)), "phrases": phrases}
+            continue
+        for raw in part.split():
+            prefix, body = raw[:1], raw[1:]
+            if prefix in "+-" and tokenize(body):
+                (required if prefix == "+" else excluded).extend(
+                    tokenize(body))
+            elif raw.endswith("*") and tokenize(raw[:-1]):
+                wildcards.extend(tokenize(raw[:-1]))
+            else:
+                terms.extend(tokenize(raw))
+    return {"terms": terms, "phrases": phrases,
+            "required_terms": required, "excluded_terms": excluded,
+            "wildcard_terms": wildcards}
 
 
 def edit_distance(a, b):
@@ -178,6 +190,20 @@ class BM25Index:
         self.document_vocab=Counter(t for toks in self.doc_tokens for t in toks)
         self.index_terms=sum(len(v) for v in self.postings.values())
         self.vocab=len(self.postings)
+        # Positional index for phrase search: exact stored token ->
+        # {doc_id: [positions]}. One entry per document token, so it
+        # adds no variant blow-up; spelling variants are resolved
+        # over the distinct vocabulary at query time (see
+        # _phrase_candidates), not by expanding every position.
+        self.positions={}
+        for doc_id,toks in enumerate(self.doc_tokens):
+            for position,token in enumerate(toks):
+                self.positions.setdefault(token,{}).setdefault(
+                    doc_id,[]).append(position)
+        self.position_entries=sum(
+            len(positions) for per_doc in self.positions.values()
+            for positions in per_doc.values())
+        self._last_phrase_scan=None
     def stats(self):
         """Index size and configuration, for blow-up reporting."""
         return {
@@ -192,7 +218,20 @@ class BM25Index:
                        if self.base_postings else 1.0),
             "avg_doc_len": self.avgdl,
             "document_vocab": len(self.document_vocab),
+            "positional_forms": len(self.positions),
+            "positional_entries": self.position_entries,
         }
+    def phrase_scan_stats(self):
+        """What the last phrase search actually touched, or None.
+
+        documents_checked is the candidate set after intersecting
+        the positional postings, out of documents_total; the old
+        implementation checked every document. vocabulary_checked
+        counts distinct document words tested for a variant match,
+        which is the remaining per-query cost.
+        """
+        return (dict(self._last_phrase_scan)
+                if self._last_phrase_scan is not None else None)
     def _idf(self,term):
         df=self.df.get(term,0); return math.log(1+(self.N-df+0.5)/(df+0.5)) if df else 0.0
     def _query_terms(self, word):
@@ -499,6 +538,10 @@ class BM25Index:
     # must match a document token in order, spelling variants still
     # allowed, with at most max_gap extra words between neighbours.
     # It is an opt-in layer; plain search ranking is untouched.
+    # Candidates come from the positional index (exact token ->
+    # positions), with variant matching resolved once per distinct
+    # document word, so a phrase query checks candidate documents
+    # only instead of scanning every document's tokens.
     def _token_match_probability(self, query_term, doc_token):
         """How well one document token can stand for one query term.
 
@@ -525,8 +568,70 @@ class BM25Index:
                 best = max(best, query_forms[form] * doc_p)
         return best
 
+    def _phrase_candidates(self, phrase_terms, min_probability):
+        """Candidate hits per phrase term, from the positional index.
+
+        For each term, distinct document words are tested once for a
+        variant match (vocabulary, not corpus), and matching words
+        contribute their stored positions. Returns (per_term,
+        vocabulary_checked) where per_term[i] maps doc_id to sorted
+        [(position, probability), ...]. A document can only contain
+        the phrase if it appears in every term's map, so callers
+        intersect the maps and run the occurrence DP only there.
+        Results are identical to scanning every document: the same
+        _token_match_probability decides, just once per distinct
+        word instead of once per occurrence.
+        """
+        per_term = []
+        vocabulary_checked = 0
+        for term in phrase_terms:
+            hits_by_doc = {}
+            for word in self.document_vocab:
+                vocabulary_checked += 1
+                probability = self._token_match_probability(term, word)
+                if probability < min_probability or probability <= 0:
+                    continue
+                for doc_id, positions in self.positions.get(
+                        word, {}).items():
+                    hits_by_doc.setdefault(doc_id, []).extend(
+                        (position, probability)
+                        for position in positions)
+            for hits in hits_by_doc.values():
+                hits.sort()
+            per_term.append(hits_by_doc)
+        return per_term, vocabulary_checked
+
+    def _phrase_matches(self, phrase_terms, max_gap, min_probability):
+        """{doc_id: occurrence} for a phrase, candidates only.
+
+        Records phrase_scan_stats so the saving over the old
+        scan-every-document path is measurable, not just claimed.
+        """
+        per_term, vocabulary_checked = self._phrase_candidates(
+            phrase_terms, min_probability)
+        candidate_docs = (set.intersection(
+            *(set(hits) for hits in per_term)) if per_term else set())
+        matches = {}
+        for doc_id in sorted(candidate_docs):
+            occurrence = self._phrase_occurrence(
+                doc_id, phrase_terms, max_gap, min_probability,
+                per_term=[hits[doc_id] for hits in per_term])
+            if occurrence is not None:
+                matches[doc_id] = occurrence
+        self._last_phrase_scan = {
+            "phrase": " ".join(phrase_terms),
+            "documents_total": self.N,
+            "documents_checked": len(candidate_docs),
+            "candidate_positions": sum(
+                len(hits) for term_hits in per_term
+                for hits in term_hits.values()),
+            "vocabulary_checked": vocabulary_checked,
+            "documents_matched": len(matches),
+        }
+        return matches
+
     def _phrase_occurrence(self, doc_id, phrase_terms, max_gap,
-                           min_probability):
+                           min_probability, per_term=None):
         """Best in-order occurrence of a phrase in one document, or None.
 
         Dynamic programming over token positions: a state is the best
@@ -534,19 +639,26 @@ class BM25Index:
         then shortest span. That keeps repeated words ("hai hai hai")
         from exploding into every combination, and the returned
         occurrence is the most probable, tightest, earliest one.
+        per_term optionally supplies precomputed candidate hits for
+        this document (from _phrase_candidates); without it the
+        document's tokens are scanned directly.
         """
         doc_tokens = self.doc_tokens[doc_id]
         original_tokens = tokenize(self.docs[doc_id])
-        per_term = []
-        for term in phrase_terms:
-            hits = []
-            for position, doc_token in enumerate(doc_tokens):
-                probability = self._token_match_probability(term, doc_token)
-                if probability >= min_probability and probability > 0:
-                    hits.append((position, probability))
-            if not hits:
-                return None
-            per_term.append(hits)
+        if per_term is None:
+            per_term = []
+            for term in phrase_terms:
+                hits = []
+                for position, doc_token in enumerate(doc_tokens):
+                    probability = self._token_match_probability(
+                        term, doc_token)
+                    if probability >= min_probability and probability > 0:
+                        hits.append((position, probability))
+                if not hits:
+                    return None
+                per_term.append(hits)
+        elif any(not hits for hits in per_term):
+            return None
         # states: end position -> (log_prob, start, matches tuple)
         states = {}
         for position, probability in per_term[0]:
@@ -622,11 +734,8 @@ class BM25Index:
         scores = {doc_id: score
                   for doc_id, score, _matches in self._ranked(phrase)}
         results = []
-        for doc_id in range(self.N):
-            occurrence = self._phrase_occurrence(
-                doc_id, terms, max_gap, min_probability)
-            if occurrence is None:
-                continue
+        for doc_id, occurrence in self._phrase_matches(
+                terms, max_gap, min_probability).items():
             results.append({
                 "doc_id": doc_id,
                 "document": self.docs[doc_id],
@@ -649,6 +758,12 @@ class BM25Index:
             result["rank"] = rank
         return results[:k]
 
+    def _doc_matches_term(self, doc_id, term, min_probability=0.3):
+        """True if any document token can stand for term (variants ok)."""
+        return any(self._token_match_probability(term, token)
+                   >= min_probability
+                   for token in set(self.doc_tokens[doc_id]))
+
     def search_query(self, query, k=10, max_gap=0,
                      min_probability=0.3):
         """Search-box query: quoted phrases must occur, free terms rank.
@@ -656,47 +771,110 @@ class BM25Index:
         ``search_query('"school jana" kal')`` only returns documents
         where "school jana" occurs in order (variants allowed), ranked
         by BM25 over every term, so `kal` lifts documents that also
-        mention it without being required. With no quotes this is
-        exactly search_explain. Each result carries the phrase spans
-        that qualified it, highlighted in place.
+        mention it without being required. `+term` must match and
+        `-term` must not (spelling variants count both ways), and
+        `term*` expands to document words with that prefix. With no
+        quotes or operators this is exactly search_explain.
         """
         self._check_phrase_args(max_gap, min_probability)
         parsed = parse_query(query)
-        if not parsed["phrases"]:
+        if not (parsed["phrases"] or parsed["required_terms"]
+                or parsed["excluded_terms"] or parsed["wildcard_terms"]):
             return self.search_explain(query, k)
         if k < 1:
             return []
-        all_terms = parsed["terms"] + [term for phrase in parsed["phrases"]
-                                       for term in phrase]
+        expanded = [item["term"] for prefix in parsed["wildcard_terms"]
+                    for item in self.complete_prefix(prefix, limit=20)]
+        all_terms = (parsed["terms"] + parsed["required_terms"] + expanded
+                     + [term for phrase in parsed["phrases"]
+                        for term in phrase])
         explained = {r["doc_id"]: r for r in
                      self.search_explain(" ".join(all_terms), self.N)}
+        per_phrase = [self._phrase_matches(phrase_terms, max_gap,
+                                           min_probability)
+                      for phrase_terms in parsed["phrases"]]
+        if per_phrase:
+            candidate_docs = set.intersection(
+                *(set(matches) for matches in per_phrase))
+        elif all_terms:
+            candidate_docs = set(explained)
+        else:
+            candidate_docs = set(range(self.N))
+        candidate_docs = {
+            doc_id for doc_id in candidate_docs
+            if all(self._doc_matches_term(doc_id, term, min_probability)
+                   for term in parsed["required_terms"])
+            and not any(self._doc_matches_term(doc_id, term,
+                                               min_probability)
+                        for term in parsed["excluded_terms"])}
         results = []
-        for doc_id in range(self.N):
-            occurrences = []
-            for phrase_terms in parsed["phrases"]:
-                occurrence = self._phrase_occurrence(
-                    doc_id, phrase_terms, max_gap, min_probability)
-                if occurrence is None:
-                    break
-                occurrences.append(occurrence)
-            else:
-                base = explained.get(doc_id, {
-                    "doc_id": doc_id, "document": self.docs[doc_id],
-                    "score": 0.0, "coverage": 0.0,
-                    "unmatched_terms": list(dict.fromkeys(all_terms)),
-                    "matches": []})
-                positions = [m["position"] for occurrence in occurrences
-                             for m in occurrence["matches"]]
-                base = dict(base)
+        for doc_id in sorted(candidate_docs):
+            occurrences = [matches[doc_id] for matches in per_phrase]
+            base = explained.get(doc_id, {
+                "doc_id": doc_id, "document": self.docs[doc_id],
+                "score": 0.0, "coverage": 0.0,
+                "unmatched_terms": list(dict.fromkeys(all_terms)),
+                "matches": []})
+            positions = [m["position"] for occurrence in occurrences
+                         for m in occurrence["matches"]]
+            base = dict(base)
+            if positions:
                 base["highlighted_document"] = self._highlight_positions(
                     doc_id, positions)
-                base["phrases"] = occurrences
-                results.append(base)
+            base["phrases"] = occurrences
+            base["required_terms"] = parsed["required_terms"]
+            base["excluded_terms"] = parsed["excluded_terms"]
+            base["wildcard_expansions"] = expanded
+            results.append(base)
         results.sort(key=lambda r: (-r["score"], r["doc_id"]))
         for rank, result in enumerate(results[:k], start=1):
             result["rank"] = rank
         return results[:k]
 
+
+    def make_snippet(self, doc_id, positions=None, window=6):
+        """Short excerpt around matched positions, matches highlighted.
+
+        Long documents should not flood a results page: the snippet
+        keeps `window` words either side of the first match and marks
+        truncation with an ellipsis. Positions count tokens, as in
+        phrase search.
+        """
+        if window < 0:
+            raise ValueError("window>=0")
+        tokens = list(re.finditer(r"[A-Za-z0-9]+", self.docs[doc_id]))
+        if not tokens:
+            return self.docs[doc_id]
+        wanted = set(positions or [])
+        centre = min(wanted) if wanted else 0
+        start = max(0, centre - window)
+        end = min(len(tokens), centre + window + 1)
+        parts = []
+        for index in range(start, end):
+            token = tokens[index].group(0)
+            parts.append(f"**{token}**" if index in wanted else token)
+        snippet = " ".join(parts)
+        if start:
+            snippet = "... " + snippet
+        if end < len(tokens):
+            snippet += " ..."
+        return snippet
+
+    def facets(self, results, limit=10):
+        """Frequent document words across a result set, for filtering.
+
+        Counts documents, not occurrences, so one long document
+        cannot dominate. Feed it search_explain/search_query results;
+        it reads their doc_ids only.
+        """
+        if limit < 1:
+            raise ValueError("limit>=1")
+        counts = Counter()
+        for result in results:
+            counts.update(set(self.doc_tokens[result["doc_id"]]))
+        ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        return [{"term": term, "documents": count}
+                for term, count in ranked[:limit]]
 
     def search_with_suggestions(self, query, k=10):
         """Search, and rescue a weak query with its corrected form.
