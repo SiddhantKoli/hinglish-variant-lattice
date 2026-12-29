@@ -615,7 +615,7 @@ class BM25Index:
         return matches
 
     def _phrase_occurrence(self, doc_id, phrase_terms, max_gap,
-                           min_probability):
+                           min_probability, per_term=None):
         """Best in-order occurrence of a phrase in one document, or None.
 
         Dynamic programming over token positions: a state is the best
@@ -623,19 +623,26 @@ class BM25Index:
         then shortest span. That keeps repeated words ("hai hai hai")
         from exploding into every combination, and the returned
         occurrence is the most probable, tightest, earliest one.
+        per_term optionally supplies precomputed candidate hits for
+        this document (from _phrase_candidates); without it the
+        document's tokens are scanned directly.
         """
         doc_tokens = self.doc_tokens[doc_id]
         original_tokens = tokenize(self.docs[doc_id])
-        per_term = []
-        for term in phrase_terms:
-            hits = []
-            for position, doc_token in enumerate(doc_tokens):
-                probability = self._token_match_probability(term, doc_token)
-                if probability >= min_probability and probability > 0:
-                    hits.append((position, probability))
-            if not hits:
-                return None
-            per_term.append(hits)
+        if per_term is None:
+            per_term = []
+            for term in phrase_terms:
+                hits = []
+                for position, doc_token in enumerate(doc_tokens):
+                    probability = self._token_match_probability(
+                        term, doc_token)
+                    if probability >= min_probability and probability > 0:
+                        hits.append((position, probability))
+                if not hits:
+                    return None
+                per_term.append(hits)
+        elif any(not hits for hits in per_term):
+            return None
         # states: end position -> (log_prob, start, matches tuple)
         states = {}
         for position, probability in per_term[0]:
