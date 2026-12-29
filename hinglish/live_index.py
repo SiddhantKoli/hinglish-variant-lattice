@@ -242,6 +242,22 @@ class LiveIndex:
         self._log(query, len(results))
         return results
 
+    def search_near(self, first, second, distance=3, k=10):
+        """Proximity search with stable ids."""
+        results = self._index.search_near(first, second, distance, k)
+        for result in results:
+            result["doc_id"] = self._stable(result["doc_id"])
+        self._log(f"{first} NEAR/{distance} {second}", len(results))
+        return results
+
+    def search_window(self, terms, window=5, k=10):
+        """Window search with stable ids."""
+        results = self._index.search_window(terms, window, k)
+        for result in results:
+            result["doc_id"] = self._stable(result["doc_id"])
+        self._log(f"WINDOW/{window} {terms}", len(results))
+        return results
+
     def phrase_scan_stats(self):
         """What the last phrase search touched (positional index)."""
         return self._index.phrase_scan_stats()
