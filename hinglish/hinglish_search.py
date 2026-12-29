@@ -518,7 +518,7 @@ class BM25Index:
             token=match.group(0)
             return f"**{token}**" if seen[0] in wanted else token
         return re.sub(r"[A-Za-z0-9]+",mark,self.docs[doc_id])
-    def search_explain(self, query, k=10, min_coverage=0.0):
+    def search_explain(self, query, k=10, min_coverage=0.0, offset=0):
         """Ranked results with the reason each document matched.
 
         Each result is JSON-serialisable: doc_id, document, total score
@@ -548,8 +548,11 @@ class BM25Index:
                                     if t not in matched_terms],
                 "matches": matches,
             })
-            if len(results)>=k: break
-        return results
+            if len(results)>=offset+k: break
+        page=results[offset:offset+k] if offset>=0 else []
+        for rank,result in enumerate(page,start=offset+1):
+            result["rank"]=rank
+        return page
 
     # -- phrase search ------------------------------------------------
     # Bag-of-words BM25 cannot tell "school jana hai" from "jana
@@ -734,7 +737,7 @@ class BM25Index:
             raise ValueError("min_probability must be in (0, 1]")
 
     def search_phrase(self, phrase, k=10, max_gap=0,
-                      min_probability=0.3):
+                      min_probability=0.3, offset=0):
         """Documents containing the phrase in order, variants allowed.
 
         ``search_phrase("gana acha")`` finds "gaana accha hai" but not
@@ -773,9 +776,10 @@ class BM25Index:
             })
         results.sort(key=lambda r: (-r["score"],
                                     -r["phrase_probability"], r["doc_id"]))
-        for rank, result in enumerate(results[:k], start=1):
+        page = results[offset:offset + k] if offset >= 0 else []
+        for rank, result in enumerate(page, start=offset + 1):
             result["rank"] = rank
-        return results[:k]
+        return page
 
     def _doc_matches_term(self, doc_id, term, min_probability=0.3):
         """True if any document token can stand for term (variants ok)."""
@@ -784,7 +788,7 @@ class BM25Index:
                    for token in set(self.doc_tokens[doc_id]))
 
     def search_query(self, query, k=10, max_gap=0,
-                     min_probability=0.3):
+                     min_probability=0.3, offset=0):
         """Search-box query: quoted phrases must occur, free terms rank.
 
         ``search_query('"school jana" kal')`` only returns documents
@@ -860,9 +864,10 @@ class BM25Index:
             base["boosts"] = parsed["boosts"]
             results.append(base)
         results.sort(key=lambda r: (-r["score"], r["doc_id"]))
-        for rank, result in enumerate(results[:k], start=1):
+        page = results[offset:offset + k] if offset >= 0 else []
+        for rank, result in enumerate(page, start=offset + 1):
             result["rank"] = rank
-        return results[:k]
+        return page
 
 
     def search_near(self, first, second, distance=3, k=10,
@@ -906,9 +911,10 @@ class BM25Index:
                 })
         results.sort(key=lambda r: (r["distance"],
                                     -r["probability"], r["doc_id"]))
-        for rank, result in enumerate(results[:k], start=1):
+        page = results[offset:offset + k] if offset >= 0 else []
+        for rank, result in enumerate(page, start=offset + 1):
             result["rank"] = rank
-        return results[:k]
+        return page
 
     def search_window(self, terms, window=5, k=10,
                       min_probability=0.3):
@@ -953,9 +959,10 @@ class BM25Index:
                         "span_length": span, "positions": chosen,
                     })
         results.sort(key=lambda r: (r["span_length"], r["doc_id"]))
-        for rank, result in enumerate(results[:k], start=1):
+        page = results[offset:offset + k] if offset >= 0 else []
+        for rank, result in enumerate(page, start=offset + 1):
             result["rank"] = rank
-        return results[:k]
+        return page
 
     def make_snippet(self, doc_id, positions=None, window=6):
         """Short excerpt around matched positions, matches highlighted.
