@@ -202,6 +202,10 @@ def build_parser():
                         help="skip this many results (pagination)")
     parser.add_argument("--max-words", type=int, default=0,
                         help="only documents with at most this many words")
+    parser.add_argument("--expand", action="store_true",
+                        help="show related terms that could widen the query")
+    parser.add_argument("--cooccurrence", action="store_true",
+                        help="show strongest word pairs in the documents")
     parser.add_argument("--facets", action="store_true",
                         help="show frequent words across the results")
     parser.add_argument("--duplicates", action="store_true",
@@ -379,6 +383,14 @@ def main():
                 print(format_phrase_scan(index.phrase_scan_stats()))
         if args.facets:
             _print_facets(index, results)
+        if args.expand:
+            for term, related in index.expand_query(args.query).items():
+                shown = ", ".join(r["term"] for r in related)
+                print(f'expand "{term}": {shown}')
+        if args.cooccurrence:
+            for pair in index.cooccurrence(limit=5):
+                print(f'pair {" + ".join(pair["terms"])}: '
+                      f'{pair["documents"]} documents')
         if args.related:
             related = index.related_terms(args.related)
             shown = ", ".join(f'{r["term"]} ({r["score"]:.2f})'
