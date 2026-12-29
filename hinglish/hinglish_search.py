@@ -718,11 +718,8 @@ class BM25Index:
         scores = {doc_id: score
                   for doc_id, score, _matches in self._ranked(phrase)}
         results = []
-        for doc_id in range(self.N):
-            occurrence = self._phrase_occurrence(
-                doc_id, terms, max_gap, min_probability)
-            if occurrence is None:
-                continue
+        for doc_id, occurrence in self._phrase_matches(
+                terms, max_gap, min_probability).items():
             results.append({
                 "doc_id": doc_id,
                 "document": self.docs[doc_id],
