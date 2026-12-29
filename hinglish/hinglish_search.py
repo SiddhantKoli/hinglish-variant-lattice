@@ -20,19 +20,31 @@ def parse_query(query):
     (spelling variants allowed); free terms only add BM25 score.
     An unmatched quote is an error rather than a silent guess, so a
     typo in the query cannot quietly become a different search.
+    Outside quotes, `+term` is required, `-term` is excluded and
+    `term*` is a prefix wildcard, like a real search box.
     """
     if query.count('"') % 2:
         raise ValueError('unmatched " in query')
     phrases = []
-    free_text = []
+    terms, required, excluded, wildcards = [], [], [], []
     for index, part in enumerate(query.split('"')):
         if index % 2:
             tokens = tokenize(part)
             if tokens:
                 phrases.append(tokens)
-        else:
-            free_text.append(part)
-    return {"terms": tokenize(" ".join(free_text)), "phrases": phrases}
+            continue
+        for raw in part.split():
+            prefix, body = raw[:1], raw[1:]
+            if prefix in "+-" and tokenize(body):
+                (required if prefix == "+" else excluded).extend(
+                    tokenize(body))
+            elif raw.endswith("*") and tokenize(raw[:-1]):
+                wildcards.extend(tokenize(raw[:-1]))
+            else:
+                terms.extend(tokenize(raw))
+    return {"terms": terms, "phrases": phrases,
+            "required_terms": required, "excluded_terms": excluded,
+            "wildcard_terms": wildcards}
 
 
 def edit_distance(a, b):
