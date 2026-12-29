@@ -805,7 +805,7 @@ class BM25Index:
         if not (parsed["phrases"] or parsed["required_terms"]
                 or parsed["excluded_terms"] or parsed["wildcard_terms"]
                 or parsed["fuzzy_terms"] or parsed["or_groups"]
-                or parsed["boosts"]):
+                or parsed["boosts"] or min_words or max_words is not None):
             return self.search_explain(query, k)
         if k < 1:
             return []
@@ -989,6 +989,12 @@ class BM25Index:
         expansion = {}
         for term in tokenize(query):
             related = self.related_terms(term, limit=limit)
+            if not related:
+                for variant, _p in variant_lattice(
+                        term, self.budget, self.learned, self.source)[1:]:
+                    related = self.related_terms(variant, limit=limit)
+                    if related:
+                        break
             if related:
                 expansion[term] = related
         return expansion
