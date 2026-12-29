@@ -585,6 +585,35 @@ class BM25Index:
             per_term.append(hits_by_doc)
         return per_term, vocabulary_checked
 
+    def _phrase_matches(self, phrase_terms, max_gap, min_probability):
+        """{doc_id: occurrence} for a phrase, candidates only.
+
+        Records phrase_scan_stats so the saving over the old
+        scan-every-document path is measurable, not just claimed.
+        """
+        per_term, vocabulary_checked = self._phrase_candidates(
+            phrase_terms, min_probability)
+        candidate_docs = (set.intersection(
+            *(set(hits) for hits in per_term)) if per_term else set())
+        matches = {}
+        for doc_id in sorted(candidate_docs):
+            occurrence = self._phrase_occurrence(
+                doc_id, phrase_terms, max_gap, min_probability,
+                per_term=[hits[doc_id] for hits in per_term])
+            if occurrence is not None:
+                matches[doc_id] = occurrence
+        self._last_phrase_scan = {
+            "phrase": " ".join(phrase_terms),
+            "documents_total": self.N,
+            "documents_checked": len(candidate_docs),
+            "candidate_positions": sum(
+                len(hits) for term_hits in per_term
+                for hits in term_hits.values()),
+            "vocabulary_checked": vocabulary_checked,
+            "documents_matched": len(matches),
+        }
+        return matches
+
     def _phrase_occurrence(self, doc_id, phrase_terms, max_gap,
                            min_probability):
         """Best in-order occurrence of a phrase in one document, or None.
