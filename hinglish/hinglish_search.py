@@ -832,6 +832,51 @@ class BM25Index:
         return results[:k]
 
 
+    def search_near(self, first, second, distance=3, k=10,
+                    min_probability=0.3):
+        """Two terms within `distance` words, either order, variants ok.
+
+        Phrase search cares about order; proximity search only cares
+        that the words are close, like NEAR in a real search engine.
+        Each result shows the closest pair and its word distance.
+        """
+        if distance < 1:
+            raise ValueError("distance>=1")
+        first_terms, second_terms = tokenize(first), tokenize(second)
+        if len(first_terms) != 1 or len(second_terms) != 1:
+            raise ValueError("search_near takes one word each side")
+        results = []
+        for doc_id, tokens in enumerate(self.doc_tokens):
+            best = None
+            for i, token in enumerate(tokens):
+                p1 = self._token_match_probability(first_terms[0], token)
+                if p1 < min_probability:
+                    continue
+                for j, other in enumerate(tokens):
+                    if i == j or abs(i - j) > distance:
+                        continue
+                    p2 = self._token_match_probability(
+                        second_terms[0], other)
+                    if p2 < min_probability:
+                        continue
+                    pair = (abs(i - j), -p1 * p2, i, j, p1, p2)
+                    if best is None or pair < best:
+                        best = pair
+            if best is not None:
+                gap, _neg, i, j, p1, p2 = best
+                results.append({
+                    "doc_id": doc_id, "document": self.docs[doc_id],
+                    "highlighted_document": self._highlight_positions(
+                        doc_id, [i, j]),
+                    "distance": gap, "positions": [i, j],
+                    "probability": p1 * p2,
+                })
+        results.sort(key=lambda r: (r["distance"],
+                                    -r["probability"], r["doc_id"]))
+        for rank, result in enumerate(results[:k], start=1):
+            result["rank"] = rank
+        return results[:k]
+
     def make_snippet(self, doc_id, positions=None, window=6):
         """Short excerpt around matched positions, matches highlighted.
 
