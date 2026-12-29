@@ -20,13 +20,15 @@ def parse_query(query):
     (spelling variants allowed); free terms only add BM25 score.
     An unmatched quote is an error rather than a silent guess, so a
     typo in the query cannot quietly become a different search.
-    Outside quotes, `+term` is required, `-term` is excluded and
-    `term*` is a prefix wildcard, like a real search box.
+    Outside quotes, `+term` is required, `-term` is excluded,
+    `term*` is a prefix wildcard, `~term` is fuzzy, `a|b` is an
+    either-or group and `term^2` boosts a term, like a search box.
     """
     if query.count('"') % 2:
         raise ValueError('unmatched " in query')
     phrases = []
     terms, required, excluded, wildcards = [], [], [], []
+    fuzzy, or_groups, boosts = [], [], {}
     for index, part in enumerate(query.split('"')):
         if index % 2:
             tokens = tokenize(part)
@@ -40,11 +42,28 @@ def parse_query(query):
                     tokenize(body))
             elif raw.endswith("*") and tokenize(raw[:-1]):
                 wildcards.extend(tokenize(raw[:-1]))
+            elif prefix == "~" and tokenize(body):
+                fuzzy.extend(tokenize(body))
+            elif "|" in raw and len(tokenize(raw.replace("|", " "))) > 1:
+                or_groups.append(tokenize(raw.replace("|", " ")))
+            elif "^" in raw:
+                word, _sep, weight = raw.partition("^")
+                tokens = tokenize(word)
+                try:
+                    value = float(weight)
+                except ValueError:
+                    value = 1.0
+                if tokens and value > 0:
+                    terms.extend(tokens)
+                    boosts[tokens[0]] = value
+                else:
+                    terms.extend(tokenize(raw))
             else:
                 terms.extend(tokenize(raw))
     return {"terms": terms, "phrases": phrases,
             "required_terms": required, "excluded_terms": excluded,
-            "wildcard_terms": wildcards}
+            "wildcard_terms": wildcards, "fuzzy_terms": fuzzy,
+            "or_groups": or_groups, "boosts": boosts}
 
 
 def edit_distance(a, b):
