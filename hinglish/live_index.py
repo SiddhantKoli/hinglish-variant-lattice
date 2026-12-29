@@ -298,6 +298,32 @@ class LiveIndex:
                              str(entry["zero_result"]).lower()])
         return buffer.getvalue()
 
+    def export_jsonl(self):
+        """Documents as JSON lines: id, text, metadata per line."""
+        return "".join(json.dumps(
+            {"id": i, "text": t, "metadata": self._metadata.get(i, {})},
+            ensure_ascii=False) + "\n" for i, t in self._docs.items())
+
+    def import_jsonl(self, text):
+        """Add documents from JSON lines; returns new stable ids.
+
+        Each line is {"text": ..., "metadata": {...}} (metadata
+        optional) or a plain string. Ids in the file are ignored:
+        imported documents always get fresh stable ids.
+        """
+        ids = []
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            entry = json.loads(line)
+            if isinstance(entry, str):
+                ids.append(self.add_document(entry))
+            else:
+                ids.append(self.add_document(
+                    entry["text"], entry.get("metadata")))
+        return ids
+
     def stats(self):
         out = self._index.stats()
         out.update({
