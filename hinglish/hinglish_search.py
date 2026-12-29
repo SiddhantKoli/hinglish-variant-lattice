@@ -1001,6 +1001,19 @@ class BM25Index:
                 expansion[term] = related
         return expansion
 
+    def cooccurrence(self, limit=20):
+        """Strongest word pairs sharing a document, for exploration."""
+        counts = Counter()
+        for tokens in self.doc_tokens:
+            unique = sorted(set(tokens))
+            for i, first in enumerate(unique):
+                for second in unique[i + 1:]:
+                    counts[(first, second)] += 1
+        ranked = sorted(counts.items(),
+                        key=lambda item: (-item[1], item[0]))
+        return [{"terms": list(pair), "documents": count}
+                for pair, count in ranked[:limit]]
+
     def make_snippet(self, doc_id, positions=None, window=6):
         """Short excerpt around matched positions, matches highlighted.
 
