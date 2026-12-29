@@ -280,3 +280,22 @@ document word per phrase term, so a huge vocabulary is the next
 bottleneck, and common words still produce many candidates. Plain
 ranking and the paper numbers are unchanged; this only changes how
 phrase candidates are found.
+
+Search-box operators and corpus tools (also 2026-12-29):
+
+- `search_query` understands `+term` (must match), `-term` (must
+  not match) and `term*` (prefix wildcard expanded to document
+  words). Spelling variants count both ways: `-acha` excludes a
+  document containing `accha`.
+- `make_snippet(doc_id, positions, window)` excerpts around a match
+  with the matched words highlighted; `facets(results)` counts
+  frequent words across a result set for filtering.
+- Living index: `remove_documents(ids)` batch-removes atomically,
+  `find_duplicates()` reports exact/near-duplicate pairs by token
+  overlap, `export_query_log_csv()` dumps the query log including
+  zero-result rows, and snippets/facets work with stable ids.
+- Demo: operators work in `--query`, plus `--facets` and
+  `--live --duplicates`.
+
+    python3 explain_demo.py --query "gana +accha -phone" --facets
+    python3 explain_demo.py --live --query "scho*" --duplicates
