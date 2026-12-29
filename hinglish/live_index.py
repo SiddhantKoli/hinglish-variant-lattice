@@ -321,7 +321,8 @@ class LiveIndex:
                 "learned_map": self.learned_map,
             },
             "next_id": self._next_id,
-            "documents": [{"id": i, "text": t}
+            "documents": [{"id": i, "text": t,
+                           "metadata": self._metadata.get(i, {})}
                           for i, t in self._docs.items()],
             "query_log": self._query_log,
         }
@@ -362,6 +363,8 @@ class LiveIndex:
                 raise ValueError(f"duplicate document id in save: {doc_id}")
             seen.add(doc_id)
             index._docs[doc_id] = _check_text(entry["text"])
+            if entry.get("metadata"):
+                index._metadata[doc_id] = dict(entry["metadata"])
         index._next_id = max(payload.get("next_id", 0),
                              (max(seen) + 1) if seen else 0)
         index._query_log = [dict(e) for e in payload.get("query_log", [])]
