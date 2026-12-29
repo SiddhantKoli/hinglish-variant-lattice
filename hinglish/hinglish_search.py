@@ -788,7 +788,8 @@ class BM25Index:
                    for token in set(self.doc_tokens[doc_id]))
 
     def search_query(self, query, k=10, max_gap=0,
-                     min_probability=0.3, offset=0):
+                     min_probability=0.3, offset=0, min_words=0,
+                     max_words=None):
         """Search-box query: quoted phrases must occur, free terms rank.
 
         ``search_query('"school jana" kal')`` only returns documents
@@ -836,6 +837,9 @@ class BM25Index:
             and not any(self._doc_matches_term(doc_id, term,
                                                min_probability)
                         for term in parsed["excluded_terms"])
+            and min_words <= len(self.doc_tokens[doc_id])
+            and (max_words is None
+                 or len(self.doc_tokens[doc_id]) <= max_words)
             and all(any(self._doc_matches_term(doc_id, term,
                                                min_probability)
                         for term in group)
