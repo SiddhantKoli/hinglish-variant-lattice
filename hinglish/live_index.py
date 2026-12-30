@@ -277,6 +277,36 @@ class LiveIndex:
         self._record_change("transaction_commit", list(self._docs))
 
 
+    def apply_operations(self, operations):
+        """Run add/update/remove/set_metadata dicts atomically.
+
+        Each operation is {"op": "add", "text": ..., "metadata": {...}},
+        {"op": "update", "id": ..., "text": ...},
+        {"op": "remove", "id": ...} or
+        {"op": "set_metadata", "id": ..., "metadata": {...}}.
+        Returns one result per operation (new id, removed text, ...).
+        One bad operation rolls the whole batch back.
+        """
+        results = []
+        with self.transaction():
+            for operation in operations:
+                kind = operation.get("op")
+                if kind == "add":
+                    results.append(self.add_document(
+                        operation["text"], operation.get("metadata")))
+                elif kind == "update":
+                    results.append(self.update_document(
+                        operation["id"], operation["text"]))
+                elif kind == "remove":
+                    results.append(self.remove_document(operation["id"]))
+                elif kind == "set_metadata":
+                    results.append(self.set_metadata(
+                        operation["id"], operation["metadata"]))
+                else:
+                    raise ValueError(f"unknown operation: {kind!r}")
+        return results
+
+
     # -- documents ---------------------------------------------------
     def __len__(self):
         return len(self._docs)
