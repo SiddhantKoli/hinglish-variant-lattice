@@ -520,9 +520,10 @@ class LiveIndex:
         self._log(query, len(ids))
         return ids
 
-    def search_explain(self, query, k=10, min_coverage=0.0):
+    def search_explain(self, query, k=10, min_coverage=0.0, offset=0):
         """Explained results with doc_id remapped to the stable id."""
-        results = self._index.search_explain(query, k, min_coverage)
+        results = self._index.search_explain(query, k, min_coverage,
+                                             offset)
         for result in results:
             result["doc_id"] = self._stable(result["doc_id"])
         self._log(query, len(results))
@@ -544,10 +545,12 @@ class LiveIndex:
         return results
 
     def search_query(self, query, k=10, max_gap=0,
-                     min_probability=0.3):
+                     min_probability=0.3, offset=0, min_words=0,
+                     max_words=None):
         """Quoted-phrase plus free-term search, with stable ids."""
         results = self._index.search_query(
-            query, k, max_gap, min_probability)
+            query, k, max_gap, min_probability, offset=offset,
+            min_words=min_words, max_words=max_words)
         for result in results:
             result["doc_id"] = self._stable(result["doc_id"])
         self._log(query, len(results))
