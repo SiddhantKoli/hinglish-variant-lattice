@@ -139,6 +139,75 @@ class LiveIndex:
         self._change_log = []
 
 
+    def snapshot(self, name):
+        """Save a named restore point. Returns its summary.
+
+        Taking a snapshot with an existing name replaces that point;
+        the summary says so instead of failing silently.
+        """
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("snapshot name must be a non-empty string")
+        replaced = name in self._snapshots
+        self._snapshots[name] = self._capture_state()
+        self._record_change("snapshot", list(self._docs), name)
+        return {"name": name, "documents": len(self._docs),
+                "next_id": self._next_id, "replaced": replaced}
+
+    def list_snapshots(self):
+        """Snapshot summaries in the order they were taken."""
+        return [{"name": name,
+                 "documents": len(state["documents"]),
+                 "next_id": state["next_id"]}
+                for name, state in self._snapshots.items()]
+
+    def restore_snapshot(self, name):
+        """Roll documents back to a named snapshot (itself undoable)."""
+        if name not in self._snapshots:
+            raise KeyError(f"no snapshot named {name!r}")
+        self._before_mutation()
+        self._restore_state(copy.deepcopy(self._snapshots[name]))
+        self._record_change("restore_snapshot", list(self._docs), name)
+        return {"name": name, "documents": len(self._docs)}
+
+    def delete_snapshot(self, name):
+        if name not in self._snapshots:
+            raise KeyError(f"no snapshot named {name!r}")
+        del self._snapshots[name]
+        self._record_change("delete_snapshot", [], name)
+        return name
+
+    def export_snapshot(self, name):
+        """A snapshot as plain JSON-ready data, for moving it around."""
+        if name not in self._snapshots:
+            raise KeyError(f"no snapshot named {name!r}")
+        return {"version": SAVE_VERSION, "name": name,
+                "state": copy.deepcopy(self._snapshots[name])}
+
+    def import_snapshot(self, payload, name=None):
+        """Store an exported snapshot under name (default: its own)."""
+        if payload.get("version") != SAVE_VERSION:
+            raise ValueError(
+                f"unsupported snapshot version: {payload.get('version')!r}")
+        state = payload["state"]
+        # Validate before storing, so a bad import changes nothing.
+        seen = set()
+        for entry in state["documents"]:
+            if entry["id"] in seen:
+                raise ValueError(
+                    f"duplicate document id in snapshot: {entry['id']}")
+            seen.add(entry["id"])
+            _check_text(entry["text"])
+        name = name or payload.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("snapshot name must be a non-empty string")
+        replaced = name in self._snapshots
+        self._snapshots[name] = copy.deepcopy(state)
+        self._record_change("import_snapshot", sorted(seen), name)
+        return {"name": name, "documents": len(seen),
+                "replaced": replaced}
+
+    @property
+
     # -- documents ---------------------------------------------------
     def __len__(self):
         return len(self._docs)
