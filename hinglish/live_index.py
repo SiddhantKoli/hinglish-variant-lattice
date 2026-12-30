@@ -307,6 +307,66 @@ class LiveIndex:
         return results
 
 
+    def verify_integrity(self):
+        """Check the invariants search relies on; report, never fix."""
+        issues = []
+        for doc_id, text in self._docs.items():
+            if not isinstance(text, str) or not text.strip():
+                issues.append(f"document {doc_id} has empty text")
+            if not isinstance(self._metadata.get(doc_id, {}), dict):
+                issues.append(f"document {doc_id} metadata is not a dict")
+        for doc_id in self._metadata:
+            if doc_id not in self._docs:
+                issues.append(f"orphan metadata for missing doc {doc_id}")
+        if self._docs and self._next_id <= max(self._docs):
+            issues.append(
+                f"next_id {self._next_id} would reuse a live id")
+        if self._next_id < 0:
+            issues.append(f"next_id {self._next_id} is negative")
+        if list(self._ids) != list(self._docs):
+            issues.append("search positions do not match live documents")
+        return {"ok": not issues, "issues": issues,
+                "documents": len(self._docs),
+                "snapshots": len(self._snapshots),
+                "next_id": self._next_id}
+
+    def repair(self):
+        """Fix what can be fixed safely; return the actions taken.
+
+        Orphan metadata is dropped and a too-small next_id is raised
+        past every live id. Documents themselves are never invented
+        or deleted here.
+        """
+        actions = []
+        orphans = [i for i in self._metadata if i not in self._docs]
+        for doc_id in orphans:
+            del self._metadata[doc_id]
+        if orphans:
+            actions.append(f"dropped orphan metadata for {sorted(orphans)}")
+        floor = (max(self._docs) + 1) if self._docs else 0
+        if self._next_id < floor:
+            actions.append(
+                f"raised next_id {self._next_id} -> {floor}")
+            self._next_id = floor
+        self._rebuild()
+        if actions:
+            self._record_change("repair", list(self._docs),
+                                "; ".join(actions))
+        return {"actions": actions, "ok": self.verify_integrity()["ok"]}
+
+    def clone(self):
+        """An independent copy: same documents, ids, log, snapshots."""
+        other = LiveIndex(mode=self.mode, budget=self.budget,
+                          gamma=self.gamma, learned=self.learned,
+                          source=self.source,
+                          learned_map=self.learned_map)
+        other._restore_state(self._capture_state())
+        other._query_log = copy.deepcopy(self._query_log)
+        other._snapshots = copy.deepcopy(self._snapshots)
+        other._change_log = copy.deepcopy(self._change_log)
+        return other
+
+
     # -- documents ---------------------------------------------------
     def __len__(self):
         return len(self._docs)
