@@ -210,6 +210,19 @@ def build_parser():
                         help="show frequent words across the results")
     parser.add_argument("--duplicates", action="store_true",
                         help="with --live: show duplicate document pairs")
+    parser.add_argument("--snapshot", metavar="NAME",
+                        help="with --live: take a named restore point "
+                             "before --add-doc/--remove-id run")
+    parser.add_argument("--restore", metavar="NAME",
+                        help="with --live: roll back to a snapshot "
+                             "after --add-doc/--remove-id run")
+    parser.add_argument("--undo", action="store_true",
+                        help="with --live: undo the last document "
+                             "change after --add-doc/--remove-id run")
+    parser.add_argument("--verify", action="store_true",
+                        help="with --live: check index integrity")
+    parser.add_argument("--changes", action="store_true",
+                        help="with --live: show the document change log")
     parser.add_argument("--query-stats", action="store_true",
                         help="with --live: show query log totals and "
                              "zero-result queries")
@@ -245,10 +258,20 @@ def run_live(args, docs):
         index = LiveIndex(docs, mode=args.mode, budget=args.budget,
                           gamma=args.gamma, learned=learned,
                           learned_map=learned_map)
+    if args.snapshot:
+        point = index.snapshot(args.snapshot)
+        print(f"snapshot {point['name']!r}: {point['documents']} documents")
     for text in args.add_docs or []:
         print(f"added doc {index.add_document(text)}: {text!r}")
     for doc_id in args.remove_ids or []:
         print(f"removed doc {doc_id}: {index.remove_document(doc_id)!r}")
+    if args.restore:
+        restored = index.restore_snapshot(args.restore)
+        print(f"restored snapshot {restored['name']!r}: "
+              f"{restored['documents']} documents")
+    if args.undo:
+        print("undid last change" if index.undo()
+              else "nothing to undo")
     if args.phrase:
         results = index.search_phrase(args.phrase, args.k, args.max_gap)
         print(format_phrase_results(args.phrase, results))
@@ -282,6 +305,18 @@ def run_live(args, docs):
               f'({stats["zero_result_rate"]:.0%})')
         for query in stats["zero_result_list"]:
             print(f'  no results for: "{query}"')
+    if args.verify:
+        report = index.verify_integrity()
+        print(f"integrity: {'ok' if report['ok'] else 'PROBLEMS'} "
+              f"({report['documents']} documents, "
+              f"{report['snapshots']} snapshots)")
+        for issue in report["issues"]:
+            print(f"  issue: {issue}")
+    if args.changes:
+        for entry in index.change_log():
+            detail = f" {entry['detail']}" if entry["detail"] else ""
+            print(f"change {entry['seq']}: {entry['op']} "
+                  f"docs {entry['doc_ids']}{detail}")
     if args.save:
         index.save(args.save)
         print(f"saved {len(index)} documents to {args.save}")

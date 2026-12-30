@@ -20,15 +20,25 @@ evaluated code path, at the cost of an O(corpus) rebuild per change.
 Fine for demos and small corpora; a segmented index is future work.
 Ranking and paper numbers are untouched: this is a wrapper.
 """
+import copy
 import csv
+import hashlib
 import io
 import json
 from collections import Counter
+from contextlib import contextmanager
 
 from hinglish_search import BM25Index, QueryVariantIndex, tokenize
 
 SAVE_VERSION = 1
 MODES = ("plain", "variant", "normalize", "query")
+
+
+def _payload_checksum(payload):
+    """SHA-256 of the save payload, so a tampered file is caught."""
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _check_text(text):
@@ -54,6 +64,12 @@ class LiveIndex:
         self._metadata = {}      # stable id -> {field: value}
         self._next_id = 0
         self._query_log = []     # {"query", "results", "zero_result"}
+        self._snapshots = {}     # name -> captured document state
+        self._undo_stack = []    # captured states, oldest first
+        self._redo_stack = []
+        self._change_log = []    # {"seq", "op", "doc_ids", "detail"}
+        self._transaction_depth = 0
+        self._undo_limit = 50
         for doc in docs or []:
             self._docs[self._next_id] = _check_text(doc)
             self._next_id += 1
@@ -76,6 +92,273 @@ class LiveIndex:
     def _stable(self, position):
         return self._ids[position]
 
+    # -- captured state: snapshots, undo, transactions -------------
+    def _capture_state(self):
+        """Document state only; the query log is history, not state."""
+        return {
+            "documents": [{"id": i, "text": t,
+                           "metadata": copy.deepcopy(
+                               self._metadata.get(i, {}))}
+                          for i, t in self._docs.items()],
+            "next_id": self._next_id,
+        }
+
+    def _restore_state(self, state):
+        self._docs = {}
+        self._metadata = {}
+        for entry in state["documents"]:
+            doc_id = entry["id"]
+            self._docs[doc_id] = _check_text(entry["text"])
+            if entry.get("metadata"):
+                self._metadata[doc_id] = copy.deepcopy(entry["metadata"])
+        self._next_id = state["next_id"]
+        self._rebuild()
+
+    def _record_change(self, op, doc_ids, detail=""):
+        self._change_log.append({
+            "seq": len(self._change_log) + 1,
+            "op": op,
+            "doc_ids": list(doc_ids),
+            "detail": detail,
+        })
+
+    def _before_mutation(self):
+        """Push an undo point, unless a transaction owns the batch."""
+        if self._transaction_depth == 0:
+            self._undo_stack.append(self._capture_state())
+            del self._undo_stack[:-self._undo_limit]
+            self._redo_stack = []
+
+    def change_log(self):
+        """Every document change, oldest first (copies)."""
+        return copy.deepcopy(self._change_log)
+
+    def clear_change_log(self):
+        self._change_log = []
+
+    def snapshot(self, name):
+        """Save a named restore point. Returns its summary.
+
+        Taking a snapshot with an existing name replaces that point;
+        the summary says so instead of failing silently.
+        """
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("snapshot name must be a non-empty string")
+        replaced = name in self._snapshots
+        self._snapshots[name] = self._capture_state()
+        self._record_change("snapshot", list(self._docs), name)
+        return {"name": name, "documents": len(self._docs),
+                "next_id": self._next_id, "replaced": replaced}
+
+    def list_snapshots(self):
+        """Snapshot summaries in the order they were taken."""
+        return [{"name": name,
+                 "documents": len(state["documents"]),
+                 "next_id": state["next_id"]}
+                for name, state in self._snapshots.items()]
+
+    def restore_snapshot(self, name):
+        """Roll documents back to a named snapshot (itself undoable)."""
+        if name not in self._snapshots:
+            raise KeyError(f"no snapshot named {name!r}")
+        self._before_mutation()
+        self._restore_state(copy.deepcopy(self._snapshots[name]))
+        self._record_change("restore_snapshot", list(self._docs), name)
+        return {"name": name, "documents": len(self._docs)}
+
+    def delete_snapshot(self, name):
+        if name not in self._snapshots:
+            raise KeyError(f"no snapshot named {name!r}")
+        del self._snapshots[name]
+        self._record_change("delete_snapshot", [], name)
+        return name
+
+    def export_snapshot(self, name):
+        """A snapshot as plain JSON-ready data, for moving it around."""
+        if name not in self._snapshots:
+            raise KeyError(f"no snapshot named {name!r}")
+        return {"version": SAVE_VERSION, "name": name,
+                "state": copy.deepcopy(self._snapshots[name])}
+
+    def import_snapshot(self, payload, name=None):
+        """Store an exported snapshot under name (default: its own)."""
+        if payload.get("version") != SAVE_VERSION:
+            raise ValueError(
+                f"unsupported snapshot version: {payload.get('version')!r}")
+        state = payload["state"]
+        # Validate before storing, so a bad import changes nothing.
+        seen = set()
+        for entry in state["documents"]:
+            if entry["id"] in seen:
+                raise ValueError(
+                    f"duplicate document id in snapshot: {entry['id']}")
+            seen.add(entry["id"])
+            _check_text(entry["text"])
+        name = name or payload.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("snapshot name must be a non-empty string")
+        replaced = name in self._snapshots
+        self._snapshots[name] = copy.deepcopy(state)
+        self._record_change("import_snapshot", sorted(seen), name)
+        return {"name": name, "documents": len(seen),
+                "replaced": replaced}
+
+    @property
+    def can_undo(self):
+        return bool(self._undo_stack)
+
+    @property
+    def can_redo(self):
+        return bool(self._redo_stack)
+
+    def undo(self):
+        """Step one document change back. False when nothing to undo."""
+        if not self._undo_stack:
+            return False
+        self._redo_stack.append(self._capture_state())
+        self._restore_state(self._undo_stack.pop())
+        self._record_change("undo", list(self._docs))
+        return True
+
+    def redo(self):
+        """Re-apply an undone change. False when nothing to redo."""
+        if not self._redo_stack:
+            return False
+        self._undo_stack.append(self._capture_state())
+        self._restore_state(self._redo_stack.pop())
+        self._record_change("redo", list(self._docs))
+        return True
+
+    def clear_history(self):
+        """Drop undo/redo points (snapshots and documents stay)."""
+        cleared = len(self._undo_stack) + len(self._redo_stack)
+        self._undo_stack = []
+        self._redo_stack = []
+        return cleared
+
+    @contextmanager
+    def transaction(self):
+        """All-or-nothing batch: any error rolls every change back.
+
+            with index.transaction():
+                index.add_document(...)
+                index.remove_document(bad_id)   # raises -> no adds kept
+
+        A successful transaction is one undo step, however many
+        changes it made. Nested transactions join the outer one.
+        """
+        if self._transaction_depth > 0:
+            self._transaction_depth += 1
+            try:
+                yield self
+            finally:
+                self._transaction_depth -= 1
+            return
+        before = self._capture_state()
+        changes_before = len(self._change_log)
+        self._transaction_depth = 1
+        try:
+            yield self
+        except BaseException:
+            self._transaction_depth = 0
+            self._restore_state(before)
+            del self._change_log[changes_before:]
+            self._record_change("transaction_rollback", list(self._docs))
+            raise
+        self._transaction_depth = 0
+        self._undo_stack.append(before)
+        del self._undo_stack[:-self._undo_limit]
+        self._redo_stack = []
+        self._record_change("transaction_commit", list(self._docs))
+
+    def apply_operations(self, operations):
+        """Run add/update/remove/set_metadata dicts atomically.
+
+        Each operation is {"op": "add", "text": ..., "metadata": {...}},
+        {"op": "update", "id": ..., "text": ...},
+        {"op": "remove", "id": ...} or
+        {"op": "set_metadata", "id": ..., "metadata": {...}}.
+        Returns one result per operation (new id, removed text, ...).
+        One bad operation rolls the whole batch back.
+        """
+        results = []
+        with self.transaction():
+            for operation in operations:
+                kind = operation.get("op")
+                if kind == "add":
+                    results.append(self.add_document(
+                        operation["text"], operation.get("metadata")))
+                elif kind == "update":
+                    results.append(self.update_document(
+                        operation["id"], operation["text"]))
+                elif kind == "remove":
+                    results.append(self.remove_document(operation["id"]))
+                elif kind == "set_metadata":
+                    results.append(self.set_metadata(
+                        operation["id"], operation["metadata"]))
+                else:
+                    raise ValueError(f"unknown operation: {kind!r}")
+        return results
+
+    def verify_integrity(self):
+        """Check the invariants search relies on; report, never fix."""
+        issues = []
+        for doc_id, text in self._docs.items():
+            if not isinstance(text, str) or not text.strip():
+                issues.append(f"document {doc_id} has empty text")
+            if not isinstance(self._metadata.get(doc_id, {}), dict):
+                issues.append(f"document {doc_id} metadata is not a dict")
+        for doc_id in self._metadata:
+            if doc_id not in self._docs:
+                issues.append(f"orphan metadata for missing doc {doc_id}")
+        if self._docs and self._next_id <= max(self._docs):
+            issues.append(
+                f"next_id {self._next_id} would reuse a live id")
+        if self._next_id < 0:
+            issues.append(f"next_id {self._next_id} is negative")
+        if list(self._ids) != list(self._docs):
+            issues.append("search positions do not match live documents")
+        return {"ok": not issues, "issues": issues,
+                "documents": len(self._docs),
+                "snapshots": len(self._snapshots),
+                "next_id": self._next_id}
+
+    def repair(self):
+        """Fix what can be fixed safely; return the actions taken.
+
+        Orphan metadata is dropped and a too-small next_id is raised
+        past every live id. Documents themselves are never invented
+        or deleted here.
+        """
+        actions = []
+        orphans = [i for i in self._metadata if i not in self._docs]
+        for doc_id in orphans:
+            del self._metadata[doc_id]
+        if orphans:
+            actions.append(f"dropped orphan metadata for {sorted(orphans)}")
+        floor = (max(self._docs) + 1) if self._docs else 0
+        if self._next_id < floor:
+            actions.append(
+                f"raised next_id {self._next_id} -> {floor}")
+            self._next_id = floor
+        self._rebuild()
+        if actions:
+            self._record_change("repair", list(self._docs),
+                                "; ".join(actions))
+        return {"actions": actions, "ok": self.verify_integrity()["ok"]}
+
+    def clone(self):
+        """An independent copy: same documents, ids, log, snapshots."""
+        other = LiveIndex(mode=self.mode, budget=self.budget,
+                          gamma=self.gamma, learned=self.learned,
+                          source=self.source,
+                          learned_map=self.learned_map)
+        other._restore_state(self._capture_state())
+        other._query_log = copy.deepcopy(self._query_log)
+        other._snapshots = copy.deepcopy(self._snapshots)
+        other._change_log = copy.deepcopy(self._change_log)
+        return other
+
     # -- documents ---------------------------------------------------
     def __len__(self):
         return len(self._docs)
@@ -94,40 +377,55 @@ class LiveIndex:
 
     def add_document(self, text, metadata=None):
         """Add one document; returns its new stable id."""
+        text = _check_text(text)
+        self._before_mutation()
         doc_id = self._next_id
-        self._docs[doc_id] = _check_text(text)
+        self._docs[doc_id] = text
         if metadata:
             self._metadata[doc_id] = dict(metadata)
         self._next_id += 1
         self._rebuild()
+        self._record_change("add", [doc_id])
         return doc_id
 
     def add_documents(self, texts):
-        """Add many documents with one rebuild; returns their ids."""
+        """Add many documents with one rebuild; returns their ids.
+
+        Every text is checked first, so one bad text adds nothing.
+        """
+        texts = [_check_text(text) for text in texts]
+        if not texts:
+            return []
+        self._before_mutation()
         ids = []
         for text in texts:
             ids.append(self._next_id)
-            self._docs[self._next_id] = _check_text(text)
+            self._docs[self._next_id] = text
             self._next_id += 1
-        if ids:
-            self._rebuild()
+        self._rebuild()
+        self._record_change("add_many", ids)
         return ids
 
     def remove_document(self, doc_id):
         """Remove a document. Its id is never reused."""
         if doc_id not in self._docs:
             raise KeyError(f"no document with id {doc_id}")
+        self._before_mutation()
         removed = self._docs.pop(doc_id)
         self._metadata.pop(doc_id, None)
         self._rebuild()
+        self._record_change("remove", [doc_id])
         return removed
 
     def update_document(self, doc_id, text):
         """Replace a document's text, keeping its stable id."""
         if doc_id not in self._docs:
             raise KeyError(f"no document with id {doc_id}")
-        self._docs[doc_id] = _check_text(text)
+        text = _check_text(text)
+        self._before_mutation()
+        self._docs[doc_id] = text
         self._rebuild()
+        self._record_change("update", [doc_id])
         return doc_id
 
     # -- search ------------------------------------------------------
@@ -135,7 +433,9 @@ class LiveIndex:
         """Attach fields (author, tag, source...) to a document."""
         if doc_id not in self._docs:
             raise KeyError(f"no document with id {doc_id}")
+        self._before_mutation()
         self._metadata[doc_id] = dict(metadata)
+        self._record_change("set_metadata", [doc_id])
         return dict(self._metadata[doc_id])
 
     def get_metadata(self, doc_id):
@@ -159,11 +459,14 @@ class LiveIndex:
         for doc_id in doc_ids:
             if doc_id not in self._docs:
                 raise KeyError(f"no document with id {doc_id}")
+        if not doc_ids:
+            return []
+        self._before_mutation()
         removed = [self._docs.pop(doc_id) for doc_id in doc_ids]
         for doc_id in doc_ids:
             self._metadata.pop(doc_id, None)
-        if removed:
-            self._rebuild()
+        self._rebuild()
+        self._record_change("remove_many", doc_ids)
         return removed
 
     def find_duplicates(self, threshold=0.9):
@@ -209,9 +512,10 @@ class LiveIndex:
         self._log(query, len(ids))
         return ids
 
-    def search_explain(self, query, k=10, min_coverage=0.0):
+    def search_explain(self, query, k=10, min_coverage=0.0, offset=0):
         """Explained results with doc_id remapped to the stable id."""
-        results = self._index.search_explain(query, k, min_coverage)
+        results = self._index.search_explain(query, k, min_coverage,
+                                             offset)
         for result in results:
             result["doc_id"] = self._stable(result["doc_id"])
         self._log(query, len(results))
@@ -233,10 +537,12 @@ class LiveIndex:
         return results
 
     def search_query(self, query, k=10, max_gap=0,
-                     min_probability=0.3):
+                     min_probability=0.3, offset=0, min_words=0,
+                     max_words=None):
         """Quoted-phrase plus free-term search, with stable ids."""
         results = self._index.search_query(
-            query, k, max_gap, min_probability)
+            query, k, max_gap, min_probability, offset=offset,
+            min_words=min_words, max_words=max_words)
         for result in results:
             result["doc_id"] = self._stable(result["doc_id"])
         self._log(query, len(results))
@@ -325,19 +631,25 @@ class LiveIndex:
 
         Each line is {"text": ..., "metadata": {...}} (metadata
         optional) or a plain string. Ids in the file are ignored:
-        imported documents always get fresh stable ids.
+        imported documents always get fresh stable ids. The whole
+        import is one transaction: one bad line imports nothing.
         """
-        ids = []
+        entries = []
         for line in text.splitlines():
             line = line.strip()
             if not line:
                 continue
             entry = json.loads(line)
             if isinstance(entry, str):
-                ids.append(self.add_document(entry))
+                entries.append((entry, None))
             else:
-                ids.append(self.add_document(
-                    entry["text"], entry.get("metadata")))
+                entries.append((entry["text"], entry.get("metadata")))
+        for entry_text, _metadata in entries:
+            _check_text(entry_text)
+        ids = []
+        with self.transaction():
+            for entry_text, metadata in entries:
+                ids.append(self.add_document(entry_text, metadata))
         return ids
 
     def diff(self, other):
@@ -386,6 +698,10 @@ class LiveIndex:
             "live_documents": len(self._docs),
             "next_id": self._next_id,
             "queries_logged": len(self._query_log),
+            "snapshots": len(self._snapshots),
+            "undo_depth": len(self._undo_stack),
+            "redo_depth": len(self._redo_stack),
+            "changes_logged": len(self._change_log),
         })
         return out
 
@@ -407,7 +723,10 @@ class LiveIndex:
                            "metadata": self._metadata.get(i, {})}
                           for i, t in self._docs.items()],
             "query_log": self._query_log,
+            "snapshots": self._snapshots,
+            "change_log": self._change_log,
         }
+        payload["checksum"] = _payload_checksum(payload)
         try:
             text = json.dumps(payload, ensure_ascii=False, indent=2)
         except TypeError as exc:
@@ -426,6 +745,10 @@ class LiveIndex:
         if payload.get("version") != SAVE_VERSION:
             raise ValueError(
                 f"unsupported save version: {payload.get('version')!r}")
+        checksum = payload.pop("checksum", None)
+        if checksum is not None and checksum != _payload_checksum(payload):
+            raise ValueError(
+                "save file checksum mismatch: file is corrupt or edited")
         config = payload.get("config", {})
         # Learned variants save as lists; restore (variant, p) tuples.
         learned = config.get("learned")
@@ -450,5 +773,9 @@ class LiveIndex:
         index._next_id = max(payload.get("next_id", 0),
                              (max(seen) + 1) if seen else 0)
         index._query_log = [dict(e) for e in payload.get("query_log", [])]
+        # Older saves have no snapshots/change log; both default empty.
+        # Undo/redo points are session-only and never saved.
+        index._snapshots = copy.deepcopy(payload.get("snapshots", {}))
+        index._change_log = copy.deepcopy(payload.get("change_log", []))
         index._rebuild()
         return index

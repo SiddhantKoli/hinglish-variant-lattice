@@ -827,6 +827,16 @@ class BM25Index:
         all_terms = (parsed["terms"] + parsed["required_terms"] + expanded
                      + [term for phrase in parsed["phrases"]
                         for term in phrase])
+        # A positive term that expands to nothing (zzzz*, ~zzzz) is a
+        # search for something absent, not a browse-everything query.
+        # Only exclusion/length-only queries list the whole corpus.
+        has_positive = bool(parsed["terms"] or parsed["required_terms"]
+                            or parsed["phrases"]
+                            or parsed["wildcard_terms"]
+                            or parsed["fuzzy_terms"]
+                            or parsed["or_groups"])
+        if has_positive and not all_terms:
+            return []
         explained = {r["doc_id"]: r for r in
                      self.search_explain(" ".join(all_terms), self.N)}
         per_phrase = [self._phrase_matches(phrase_terms, max_gap,
