@@ -319,3 +319,34 @@ More search and corpus tools (also 2026-12-29):
     python3 explain_demo.py --query "gana acha" --window 3
     python3 explain_demo.py --query "~scool" --facets
     python3 benchmark.py
+
+## Snapshots, undo, transactions (2026-12-30)
+
+The living index can now recover from its own changes, the way a
+real search box has to. `snapshot("before-cleanup")` saves a named
+restore point and `restore_snapshot(name)` rolls documents, metadata
+and the next-id counter back to it (restoring is itself undoable).
+Every document change is one `undo()` / `redo()` step — a batch add,
+a JSONL import, or a whole `transaction()` block counts once, and a
+transaction that hits any error rolls every change in it back, so
+`apply_operations([...])` add/update/remove/set-metadata batches are
+all-or-nothing. `change_log()` lists what happened in order,
+`verify_integrity()` reports orphan metadata or an id counter that
+would reuse a live id, and `repair()` fixes exactly those two things
+without inventing or deleting documents. `clone()` copies the index
+independently, snapshots export/import as plain JSON, and saved files
+now carry a SHA-256 checksum: a hand-edited or corrupt save is
+rejected on load instead of silently trusted (older saves without a
+checksum still load; undo points are session-only and never saved).
+
+    python3 explain_demo.py --live --snapshot before \
+        --add-doc "kal school jana hai" --restore before \
+        --query "gana acha" --verify --changes
+
+Two bugs found while building this, both fixed with regression
+tests: a wildcard or fuzzy term that expands to nothing (`zzzz*`)
+returned every document with score 0 instead of no results, and
+plain `--live` demo queries crashed because `LiveIndex.search_explain`
+did not accept the demo's `offset=` (pagination and length filters
+now pass through `search_query` too). Ranking and paper numbers are
+unchanged; this is recovery and safety around the evaluated index.
