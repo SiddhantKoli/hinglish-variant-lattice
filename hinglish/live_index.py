@@ -94,6 +94,51 @@ class LiveIndex:
     def _stable(self, position):
         return self._ids[position]
 
+    # -- captured state: snapshots, undo, transactions -------------
+    def _capture_state(self):
+        """Document state only; the query log is history, not state."""
+        return {
+            "documents": [{"id": i, "text": t,
+                           "metadata": copy.deepcopy(
+                               self._metadata.get(i, {}))}
+                          for i, t in self._docs.items()],
+            "next_id": self._next_id,
+        }
+
+    def _restore_state(self, state):
+        self._docs = {}
+        self._metadata = {}
+        for entry in state["documents"]:
+            doc_id = entry["id"]
+            self._docs[doc_id] = _check_text(entry["text"])
+            if entry.get("metadata"):
+                self._metadata[doc_id] = copy.deepcopy(entry["metadata"])
+        self._next_id = state["next_id"]
+        self._rebuild()
+
+    def _record_change(self, op, doc_ids, detail=""):
+        self._change_log.append({
+            "seq": len(self._change_log) + 1,
+            "op": op,
+            "doc_ids": list(doc_ids),
+            "detail": detail,
+        })
+
+    def _before_mutation(self):
+        """Push an undo point, unless a transaction owns the batch."""
+        if self._transaction_depth == 0:
+            self._undo_stack.append(self._capture_state())
+            del self._undo_stack[:-self._undo_limit]
+            self._redo_stack = []
+
+    def change_log(self):
+        """Every document change, oldest first (copies)."""
+        return copy.deepcopy(self._change_log)
+
+    def clear_change_log(self):
+        self._change_log = []
+
+
     # -- documents ---------------------------------------------------
     def __len__(self):
         return len(self._docs)
