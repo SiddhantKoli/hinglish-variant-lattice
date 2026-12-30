@@ -165,3 +165,86 @@ def test_verify_and_repair():
     assert index.add_document("repair ke baad") == 3
 
 
+def test_clone_is_independent():
+    index = LiveIndex(DOCS)
+    index.snapshot("original")
+    twin = index.clone()
+    twin.remove_document(0)
+    twin.add_document("sirf twin me hai")
+    assert len(index) == 3 and index.search("gaana", 1) == [0]
+    assert twin.list_snapshots()[0]["name"] == "original"
+    assert twin.search("twin", 1) != []
+
+
+def test_export_import_snapshot_between_indexes():
+    index = LiveIndex(DOCS)
+    index.snapshot("shared")
+    payload = json.loads(json.dumps(index.export_snapshot("shared")))
+    other = LiveIndex(["alag document hai"])
+    assert other.import_snapshot(payload)["documents"] == 3
+    other.restore_snapshot("shared")
+    assert other.documents() == list(enumerate(DOCS))
+    bad = {"version": 1, "name": "bad",
+           "state": {"documents": [{"id": 0, "text": "x"},
+                                   {"id": 0, "text": "y"}],
+                     "next_id": 1}}
+    try:
+        other.import_snapshot(bad)
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+
+
+def test_save_load_keeps_snapshots_and_change_log():
+    index = LiveIndex(DOCS)
+    index.snapshot("saved-point")
+    index.add_document("save ke baad wala")
+    path = os.path.join(tempfile.mkdtemp(), "live.json")
+    index.save(path)
+    loaded = LiveIndex.load(path)
+    assert loaded.list_snapshots()[0]["name"] == "saved-point"
+    assert loaded.change_log() == index.change_log()
+    assert not loaded.can_undo            # undo is session-only
+    loaded.restore_snapshot("saved-point")
+    assert loaded.documents() == list(enumerate(DOCS))
+
+
+def test_tampered_save_is_rejected():
+    index = LiveIndex(DOCS)
+    path = os.path.join(tempfile.mkdtemp(), "live.json")
+    index.save(path)
+    with open(path, encoding="utf-8") as handle:
+        payload = json.load(handle)
+    payload["documents"][0]["text"] = "chupke se badla hua"
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle)
+    try:
+        LiveIndex.load(path)
+        raise AssertionError("expected ValueError")
+    except ValueError as exc:
+        assert "checksum" in str(exc)
+
+
+def test_change_log_and_stats():
+    index = LiveIndex(DOCS)
+    index.add_document("ek naya document")
+    index.snapshot("point")
+    log = index.change_log()
+    assert [entry["op"] for entry in log] == ["add", "snapshot"]
+    assert log[0]["seq"] == 1 and log[0]["doc_ids"] == [3]
+    stats = index.stats()
+    assert stats["snapshots"] == 1 and stats["changes_logged"] == 2
+    assert stats["undo_depth"] == 1
+    assert index.clear_history() == 1 and not index.can_undo
+    index.clear_change_log()
+    assert index.change_log() == []
+
+
+def test_live_search_pagination_passes_through():
+    # Regression: the demo passed offset= to LiveIndex.search_explain,
+    # which did not accept it, so plain --live queries crashed.
+    index = LiveIndex(DOCS + ["accha gaana phir sunao"])
+    page = index.search_explain("gaana", k=1, offset=1)
+    assert page and page[0]["rank"] == 2
+    results = index.search_query("gana +accha", k=1, offset=1)
+    assert results and results[0]["rank"] == 2
