@@ -385,40 +385,55 @@ class LiveIndex:
 
     def add_document(self, text, metadata=None):
         """Add one document; returns its new stable id."""
+        text = _check_text(text)
+        self._before_mutation()
         doc_id = self._next_id
-        self._docs[doc_id] = _check_text(text)
+        self._docs[doc_id] = text
         if metadata:
             self._metadata[doc_id] = dict(metadata)
         self._next_id += 1
         self._rebuild()
+        self._record_change("add", [doc_id])
         return doc_id
 
     def add_documents(self, texts):
-        """Add many documents with one rebuild; returns their ids."""
+        """Add many documents with one rebuild; returns their ids.
+
+        Every text is checked first, so one bad text adds nothing.
+        """
+        texts = [_check_text(text) for text in texts]
+        if not texts:
+            return []
+        self._before_mutation()
         ids = []
         for text in texts:
             ids.append(self._next_id)
-            self._docs[self._next_id] = _check_text(text)
+            self._docs[self._next_id] = text
             self._next_id += 1
-        if ids:
-            self._rebuild()
+        self._rebuild()
+        self._record_change("add_many", ids)
         return ids
 
     def remove_document(self, doc_id):
         """Remove a document. Its id is never reused."""
         if doc_id not in self._docs:
             raise KeyError(f"no document with id {doc_id}")
+        self._before_mutation()
         removed = self._docs.pop(doc_id)
         self._metadata.pop(doc_id, None)
         self._rebuild()
+        self._record_change("remove", [doc_id])
         return removed
 
     def update_document(self, doc_id, text):
         """Replace a document's text, keeping its stable id."""
         if doc_id not in self._docs:
             raise KeyError(f"no document with id {doc_id}")
-        self._docs[doc_id] = _check_text(text)
+        text = _check_text(text)
+        self._before_mutation()
+        self._docs[doc_id] = text
         self._rebuild()
+        self._record_change("update", [doc_id])
         return doc_id
 
     # -- search ------------------------------------------------------
