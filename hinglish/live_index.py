@@ -242,6 +242,41 @@ class LiveIndex:
 
     @contextmanager
 
+    def transaction(self):
+        """All-or-nothing batch: any error rolls every change back.
+
+            with index.transaction():
+                index.add_document(...)
+                index.remove_document(bad_id)   # raises -> no adds kept
+
+        A successful transaction is one undo step, however many
+        changes it made. Nested transactions join the outer one.
+        """
+        if self._transaction_depth > 0:
+            self._transaction_depth += 1
+            try:
+                yield self
+            finally:
+                self._transaction_depth -= 1
+            return
+        before = self._capture_state()
+        changes_before = len(self._change_log)
+        self._transaction_depth = 1
+        try:
+            yield self
+        except BaseException:
+            self._transaction_depth = 0
+            self._restore_state(before)
+            del self._change_log[changes_before:]
+            self._record_change("transaction_rollback", list(self._docs))
+            raise
+        self._transaction_depth = 0
+        self._undo_stack.append(before)
+        del self._undo_stack[:-self._undo_limit]
+        self._redo_stack = []
+        self._record_change("transaction_commit", list(self._docs))
+
+
     # -- documents ---------------------------------------------------
     def __len__(self):
         return len(self._docs)
