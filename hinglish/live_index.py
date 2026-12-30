@@ -639,19 +639,25 @@ class LiveIndex:
 
         Each line is {"text": ..., "metadata": {...}} (metadata
         optional) or a plain string. Ids in the file are ignored:
-        imported documents always get fresh stable ids.
+        imported documents always get fresh stable ids. The whole
+        import is one transaction: one bad line imports nothing.
         """
-        ids = []
+        entries = []
         for line in text.splitlines():
             line = line.strip()
             if not line:
                 continue
             entry = json.loads(line)
             if isinstance(entry, str):
-                ids.append(self.add_document(entry))
+                entries.append((entry, None))
             else:
-                ids.append(self.add_document(
-                    entry["text"], entry.get("metadata")))
+                entries.append((entry["text"], entry.get("metadata")))
+        for entry_text, _metadata in entries:
+            _check_text(entry_text)
+        ids = []
+        with self.transaction():
+            for entry_text, metadata in entries:
+                ids.append(self.add_document(entry_text, metadata))
         return ids
 
     def diff(self, other):
