@@ -20,15 +20,27 @@ evaluated code path, at the cost of an O(corpus) rebuild per change.
 Fine for demos and small corpora; a segmented index is future work.
 Ranking and paper numbers are untouched: this is a wrapper.
 """
+import copy
 import csv
+import hashlib
 import io
 import json
 from collections import Counter
+from contextlib import contextmanager
 
 from hinglish_search import BM25Index, QueryVariantIndex, tokenize
 
 SAVE_VERSION = 1
 MODES = ("plain", "variant", "normalize", "query")
+
+
+def _payload_checksum(payload):
+    """SHA-256 of the save payload, so a tampered file is caught."""
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 
 
 def _check_text(text):
@@ -54,6 +66,12 @@ class LiveIndex:
         self._metadata = {}      # stable id -> {field: value}
         self._next_id = 0
         self._query_log = []     # {"query", "results", "zero_result"}
+        self._snapshots = {}     # name -> captured document state
+        self._undo_stack = []    # captured states, oldest first
+        self._redo_stack = []
+        self._change_log = []    # {"seq", "op", "doc_ids", "detail"}
+        self._transaction_depth = 0
+        self._undo_limit = 50
         for doc in docs or []:
             self._docs[self._next_id] = _check_text(doc)
             self._next_id += 1
