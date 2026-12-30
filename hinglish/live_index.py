@@ -441,7 +441,9 @@ class LiveIndex:
         """Attach fields (author, tag, source...) to a document."""
         if doc_id not in self._docs:
             raise KeyError(f"no document with id {doc_id}")
+        self._before_mutation()
         self._metadata[doc_id] = dict(metadata)
+        self._record_change("set_metadata", [doc_id])
         return dict(self._metadata[doc_id])
 
     def get_metadata(self, doc_id):
@@ -465,11 +467,14 @@ class LiveIndex:
         for doc_id in doc_ids:
             if doc_id not in self._docs:
                 raise KeyError(f"no document with id {doc_id}")
+        if not doc_ids:
+            return []
+        self._before_mutation()
         removed = [self._docs.pop(doc_id) for doc_id in doc_ids]
         for doc_id in doc_ids:
             self._metadata.pop(doc_id, None)
-        if removed:
-            self._rebuild()
+        self._rebuild()
+        self._record_change("remove_many", doc_ids)
         return removed
 
     def find_duplicates(self, threshold=0.9):
