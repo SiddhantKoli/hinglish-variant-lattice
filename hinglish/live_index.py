@@ -208,6 +208,40 @@ class LiveIndex:
 
     @property
 
+    def can_undo(self):
+        return bool(self._undo_stack)
+
+    @property
+    def can_redo(self):
+        return bool(self._redo_stack)
+
+    def undo(self):
+        """Step one document change back. False when nothing to undo."""
+        if not self._undo_stack:
+            return False
+        self._redo_stack.append(self._capture_state())
+        self._restore_state(self._undo_stack.pop())
+        self._record_change("undo", list(self._docs))
+        return True
+
+    def redo(self):
+        """Re-apply an undone change. False when nothing to redo."""
+        if not self._redo_stack:
+            return False
+        self._undo_stack.append(self._capture_state())
+        self._restore_state(self._redo_stack.pop())
+        self._record_change("redo", list(self._docs))
+        return True
+
+    def clear_history(self):
+        """Drop undo/redo points (snapshots and documents stay)."""
+        cleared = len(self._undo_stack) + len(self._redo_stack)
+        self._undo_stack = []
+        self._redo_stack = []
+        return cleared
+
+    @contextmanager
+
     # -- documents ---------------------------------------------------
     def __len__(self):
         return len(self._docs)
