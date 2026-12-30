@@ -41,8 +41,6 @@ def _payload_checksum(payload):
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-
-
 def _check_text(text):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("document text must be a non-empty string")
@@ -138,7 +136,6 @@ class LiveIndex:
     def clear_change_log(self):
         self._change_log = []
 
-
     def snapshot(self, name):
         """Save a named restore point. Returns its summary.
 
@@ -207,7 +204,6 @@ class LiveIndex:
                 "replaced": replaced}
 
     @property
-
     def can_undo(self):
         return bool(self._undo_stack)
 
@@ -241,7 +237,6 @@ class LiveIndex:
         return cleared
 
     @contextmanager
-
     def transaction(self):
         """All-or-nothing batch: any error rolls every change back.
 
@@ -276,7 +271,6 @@ class LiveIndex:
         self._redo_stack = []
         self._record_change("transaction_commit", list(self._docs))
 
-
     def apply_operations(self, operations):
         """Run add/update/remove/set_metadata dicts atomically.
 
@@ -305,7 +299,6 @@ class LiveIndex:
                 else:
                     raise ValueError(f"unknown operation: {kind!r}")
         return results
-
 
     def verify_integrity(self):
         """Check the invariants search relies on; report, never fix."""
@@ -365,7 +358,6 @@ class LiveIndex:
         other._snapshots = copy.deepcopy(self._snapshots)
         other._change_log = copy.deepcopy(self._change_log)
         return other
-
 
     # -- documents ---------------------------------------------------
     def __len__(self):
@@ -706,6 +698,10 @@ class LiveIndex:
             "live_documents": len(self._docs),
             "next_id": self._next_id,
             "queries_logged": len(self._query_log),
+            "snapshots": len(self._snapshots),
+            "undo_depth": len(self._undo_stack),
+            "redo_depth": len(self._redo_stack),
+            "changes_logged": len(self._change_log),
         })
         return out
 
@@ -727,7 +723,10 @@ class LiveIndex:
                            "metadata": self._metadata.get(i, {})}
                           for i, t in self._docs.items()],
             "query_log": self._query_log,
+            "snapshots": self._snapshots,
+            "change_log": self._change_log,
         }
+        payload["checksum"] = _payload_checksum(payload)
         try:
             text = json.dumps(payload, ensure_ascii=False, indent=2)
         except TypeError as exc:
@@ -746,6 +745,10 @@ class LiveIndex:
         if payload.get("version") != SAVE_VERSION:
             raise ValueError(
                 f"unsupported save version: {payload.get('version')!r}")
+        checksum = payload.pop("checksum", None)
+        if checksum is not None and checksum != _payload_checksum(payload):
+            raise ValueError(
+                "save file checksum mismatch: file is corrupt or edited")
         config = payload.get("config", {})
         # Learned variants save as lists; restore (variant, p) tuples.
         learned = config.get("learned")
@@ -770,5 +773,9 @@ class LiveIndex:
         index._next_id = max(payload.get("next_id", 0),
                              (max(seen) + 1) if seen else 0)
         index._query_log = [dict(e) for e in payload.get("query_log", [])]
+        # Older saves have no snapshots/change log; both default empty.
+        # Undo/redo points are session-only and never saved.
+        index._snapshots = copy.deepcopy(payload.get("snapshots", {}))
+        index._change_log = copy.deepcopy(payload.get("change_log", []))
         index._rebuild()
         return index
