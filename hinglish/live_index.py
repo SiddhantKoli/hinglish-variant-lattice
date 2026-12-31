@@ -540,11 +540,27 @@ class LiveIndex:
                      min_probability=0.3, offset=0, min_words=0,
                      max_words=None):
         """Quoted-phrase plus free-term search, with stable ids."""
+        fetch = self._index.N if ":" in query else k
         results = self._index.search_query(
-            query, k, max_gap, min_probability, offset=offset,
+            query, fetch, max_gap, min_probability, offset=offset,
             min_words=min_words, max_words=max_words)
         for result in results:
             result["doc_id"] = self._stable(result["doc_id"])
+        field_terms = results[0].get("field_terms", {}) if results else {}
+        if field_terms:
+            def matches(result):
+                metadata = self._metadata.get(result["doc_id"], {})
+                for field, values in field_terms.items():
+                    held = metadata.get(field)
+                    held = held if isinstance(held, list) else [held]
+                    if not any(str(v).lower() in
+                               [str(h).lower() for h in held]
+                               for v in values):
+                        return False
+                return True
+            results = [r for r in results if matches(r)][:k]
+            for rank, result in enumerate(results, start=1):
+                result["rank"] = rank
         self._log(query, len(results))
         return results
 
