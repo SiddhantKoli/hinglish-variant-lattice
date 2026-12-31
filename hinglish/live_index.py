@@ -22,8 +22,10 @@ Ranking and paper numbers are untouched: this is a wrapper.
 """
 import copy
 import csv
+import gzip
 import hashlib
 import io
+import os
 import json
 from collections import Counter
 from contextlib import contextmanager
@@ -765,6 +767,25 @@ class LiveIndex:
             "zero_result_queries":
                 self.query_stats()["zero_result_list"],
         }
+
+    def backup(self, path):
+        """Save compressed with gzip; load_backup restores it."""
+        plain = str(path) + ".plain.json"
+        self.save(plain)
+        with open(plain, "rb") as source, gzip.open(path, "wb") as target:
+            target.write(source.read())
+        os.remove(plain)
+        return path
+
+    @classmethod
+    def load_backup(cls, path):
+        plain = str(path) + ".plain.json"
+        with gzip.open(path, "rb") as source, open(plain, "wb") as target:
+            target.write(source.read())
+        try:
+            return cls.load(plain)
+        finally:
+            os.remove(plain)
 
     def stats(self):
         out = self._index.stats()
