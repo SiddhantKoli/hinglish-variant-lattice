@@ -751,6 +751,21 @@ class LiveIndex:
                              result["document"]])
         return buffer.getvalue()
 
+    def health_report(self):
+        """One-screen index health: sizes, duplicates, zero queries."""
+        stats = self.stats()
+        integrity = self.verify_integrity()
+        return {
+            "documents": len(self._docs),
+            "vocabulary": stats.get("document_vocab"),
+            "duplicate_pairs": len(self.find_duplicates()),
+            "integrity_ok": integrity["ok"],
+            "snapshots": len(self._snapshots),
+            "saved_searches": len(self._saved_searches),
+            "zero_result_queries":
+                self.query_stats()["zero_result_list"],
+        }
+
     def stats(self):
         out = self._index.stats()
         out.update({
