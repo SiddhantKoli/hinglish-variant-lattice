@@ -350,3 +350,21 @@ plain `--live` demo queries crashed because `LiveIndex.search_explain`
 did not accept the demo's `offset=` (pagination and length filters
 now pass through `search_query` too). Ranking and paper numbers are
 unchanged; this is recovery and safety around the evaluated index.
+
+Search tools (2026-12-31):
+
+- Configurable `stopwords=` and `synonyms=` (synonyms match at 0.8
+  weight, so the typed word still wins).
+- Field terms in queries, e.g. `gana tag:music`, filtered against
+  living-index metadata.
+- `explain_query()` shows how a query is parsed; `compare_modes()`
+  runs plain/variant/normalize side by side.
+- Living index: saved searches, result grouping by metadata field,
+  results CSV export, `health_report()`, gzip `backup()` /
+  `load_backup()`.
+- `evaluate_queries.py` is a tiny hand-labelled recall@k/MRR sanity
+  harness, not paper evidence.
+
+    python3 explain_demo.py --query gana --explain-query --compare-modes
+    python3 explain_demo.py --live --query gana --health
+    python3 evaluate_queries.py

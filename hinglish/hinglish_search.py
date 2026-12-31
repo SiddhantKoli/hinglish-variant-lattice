@@ -29,6 +29,7 @@ def parse_query(query):
     phrases = []
     terms, required, excluded, wildcards = [], [], [], []
     fuzzy, or_groups, boosts = [], [], {}
+    field_terms = {}
     for index, part in enumerate(query.split('"')):
         if index % 2:
             tokens = tokenize(part)
@@ -42,6 +43,10 @@ def parse_query(query):
                     tokenize(body))
             elif raw.endswith("*") and tokenize(raw[:-1]):
                 wildcards.extend(tokenize(raw[:-1]))
+            elif ":" in raw and tokenize(raw.split(":",1)[1]):
+                field, _sep, value = raw.partition(":")
+                field_terms.setdefault(field.lower(), []).extend(
+                    tokenize(value))
             elif prefix == "~" and tokenize(body):
                 fuzzy.extend(tokenize(body))
             elif "|" in raw and len(tokenize(raw.replace("|", " "))) > 1:
@@ -63,7 +68,8 @@ def parse_query(query):
     return {"terms": terms, "phrases": phrases,
             "required_terms": required, "excluded_terms": excluded,
             "wildcard_terms": wildcards, "fuzzy_terms": fuzzy,
-            "or_groups": or_groups, "boosts": boosts}
+            "or_groups": or_groups, "boosts": boosts,
+            "field_terms": field_terms}
 
 
 def edit_distance(a, b):
@@ -186,7 +192,7 @@ def load_learned(path):
     return learned,dict(learned_map)
 
 class BM25Index:
-    def __init__(self, docs, mode="plain", budget=4, gamma=1.0, learned=None, source="both", learned_map=None):
+    def __init__(self, docs, mode="plain", budget=4, gamma=1.0, learned=None, source="both", learned_map=None, stopwords=None, synonyms=None):
         if mode not in ("plain","variant","normalize"):
             raise ValueError(f"unknown mode: {mode!r}")
         if budget<1: raise ValueError("budget>=1")
@@ -195,6 +201,8 @@ class BM25Index:
             raise ValueError(f"unknown source: {source!r}")
         self.docs=list(docs); self.mode=mode; self.budget=budget; self.gamma=gamma
         self.learned=learned; self.source=source; self.learned_map=learned_map
+        self.stopwords=set(stopwords or [])
+        self.synonyms={k:list(v) for k,v in (synonyms or {}).items()}
         self.doc_tokens=[]; self.df=Counter(); self.postings=defaultdict(dict)
         total=0; self.base_postings=0
         for i,doc in enumerate(docs):
@@ -263,12 +271,22 @@ class BM25Index:
     def _idf(self,term):
         df=self.df.get(term,0); return math.log(1+(self.N-df+0.5)/(df+0.5)) if df else 0.0
     def _query_terms(self, word):
-        """Terms searched for one query word, with variant probabilities."""
+        """Terms searched for one query word, with variant probabilities.
+
+        Synonyms join at 0.8 weight: a document using the synonym
+        still matches, but the exact word the user typed wins ties.
+        """
         if self.mode=="normalize":
-            return [(normalize_token(word,self.learned_map),1.0)]
-        if self.mode=="variant":
-            return variant_lattice(word,self.budget,self.learned,self.source)
-        return [(word,1.0)]
+            terms=[(normalize_token(word,self.learned_map),1.0)]
+        elif self.mode=="variant":
+            terms=variant_lattice(word,self.budget,self.learned,self.source)
+        else:
+            terms=[(word,1.0)]
+        seen={term for term,_p in terms}
+        for synonym in self.synonyms.get(word,[]):
+            if synonym not in seen:
+                terms.append((synonym,0.8)); seen.add(synonym)
+        return terms
     def _term_score(self, term, doc_id, tf, probability):
         """BM25 contribution of one matched variant in one document."""
         idf=self._idf(term)
@@ -287,6 +305,8 @@ class BM25Index:
         """
         by_doc=defaultdict(list)
         for word in tokenize(query):
+            if word in self.stopwords:
+                continue
             best={}
             for variant,probability in self._query_terms(word):
                 for doc_id,tf in self.postings.get(variant,{}).items():
@@ -814,7 +834,8 @@ class BM25Index:
         if not (parsed["phrases"] or parsed["required_terms"]
                 or parsed["excluded_terms"] or parsed["wildcard_terms"]
                 or parsed["fuzzy_terms"] or parsed["or_groups"]
-                or parsed["boosts"] or min_words or max_words is not None):
+                or parsed["boosts"] or parsed["field_terms"]
+                or min_words or max_words is not None):
             return self.search_explain(query, k)
         if k < 1:
             return []
@@ -825,6 +846,8 @@ class BM25Index:
         expanded += [term for group in parsed["or_groups"]
                      for term in group]
         all_terms = (parsed["terms"] + parsed["required_terms"] + expanded
+                     + [t for values in parsed["field_terms"].values()
+                        for t in values]
                      + [term for phrase in parsed["phrases"]
                         for term in phrase])
         # A positive term that expands to nothing (zzzz*, ~zzzz) is a
@@ -885,6 +908,7 @@ class BM25Index:
                 if self._doc_matches_term(doc_id, term, min_probability):
                     base["score"] *= weight
             base["boosts"] = parsed["boosts"]
+            base["field_terms"] = parsed["field_terms"]
             results.append(base)
         results.sort(key=lambda r: (-r["score"], r["doc_id"]))
         page = results[offset:offset + k] if offset >= 0 else []
@@ -1023,6 +1047,29 @@ class BM25Index:
                         key=lambda item: (-item[1], item[0]))
         return [{"terms": list(pair), "documents": count}
                 for pair, count in ranked[:limit]]
+
+    def explain_query(self, query):
+        """How a query will be read, before running it."""
+        parsed = parse_query(query)
+        return {
+            "query": query,
+            "parsed": parsed,
+            "lattices": {term: [[v, p] for v, p in variant_lattice(
+                term, self.budget, self.learned, self.source)]
+                for term in parsed["terms"] + parsed["required_terms"]},
+            "stopwords_ignored": [t for t in tokenize(query)
+                                  if t in self.stopwords],
+        }
+
+    def compare_modes(self, query, k=5):
+        """Same query under plain/variant/normalize, side by side."""
+        out = {}
+        for mode in ("plain", "variant", "normalize"):
+            index = BM25Index(self.docs, mode, self.budget, self.gamma,
+                              self.learned, self.source, self.learned_map)
+            out[mode] = [{"doc_id": r["doc_id"], "score": r["score"]}
+                         for r in index.search_explain(query, k)]
+        return out
 
     def make_snippet(self, doc_id, positions=None, window=6):
         """Short excerpt around matched positions, matches highlighted.

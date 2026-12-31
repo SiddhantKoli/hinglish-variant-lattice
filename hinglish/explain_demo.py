@@ -202,6 +202,12 @@ def build_parser():
                         help="skip this many results (pagination)")
     parser.add_argument("--max-words", type=int, default=0,
                         help="only documents with at most this many words")
+    parser.add_argument("--explain-query", action="store_true",
+                        help="show how the query is parsed, then search")
+    parser.add_argument("--compare-modes", action="store_true",
+                        help="same query under plain/variant/normalize")
+    parser.add_argument("--health", action="store_true",
+                        help="with --live: print the index health report")
     parser.add_argument("--expand", action="store_true",
                         help="show related terms that could widen the query")
     parser.add_argument("--cooccurrence", action="store_true",
@@ -290,6 +296,8 @@ def run_live(args, docs):
         print(format_results(args.query, results))
     if args.facets:
         _print_facets(index, results)
+    if args.health:
+        print(index.health_report())
     if args.duplicates:
         pairs = index.find_duplicates()
         if pairs:
@@ -418,6 +426,11 @@ def main():
                 print(format_phrase_scan(index.phrase_scan_stats()))
         if args.facets:
             _print_facets(index, results)
+        if args.explain_query:
+            print(index.explain_query(args.query)["parsed"])
+        if args.compare_modes:
+            for mode, ranked in index.compare_modes(args.query).items():
+                print(f"{mode}: {[r['doc_id'] for r in ranked]}")
         if args.expand:
             for term, related in index.expand_query(args.query).items():
                 shown = ", ".join(r["term"] for r in related)

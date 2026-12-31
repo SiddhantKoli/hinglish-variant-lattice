@@ -22,8 +22,10 @@ Ranking and paper numbers are untouched: this is a wrapper.
 """
 import copy
 import csv
+import gzip
 import hashlib
 import io
+import os
 import json
 from collections import Counter
 from contextlib import contextmanager
@@ -65,6 +67,7 @@ class LiveIndex:
         self._next_id = 0
         self._query_log = []     # {"query", "results", "zero_result"}
         self._snapshots = {}     # name -> captured document state
+        self._saved_searches = {}  # name -> query
         self._undo_stack = []    # captured states, oldest first
         self._redo_stack = []
         self._change_log = []    # {"seq", "op", "doc_ids", "detail"}
@@ -540,11 +543,27 @@ class LiveIndex:
                      min_probability=0.3, offset=0, min_words=0,
                      max_words=None):
         """Quoted-phrase plus free-term search, with stable ids."""
+        fetch = self._index.N if ":" in query else k
         results = self._index.search_query(
-            query, k, max_gap, min_probability, offset=offset,
+            query, fetch, max_gap, min_probability, offset=offset,
             min_words=min_words, max_words=max_words)
         for result in results:
             result["doc_id"] = self._stable(result["doc_id"])
+        field_terms = results[0].get("field_terms", {}) if results else {}
+        if field_terms:
+            def matches(result):
+                metadata = self._metadata.get(result["doc_id"], {})
+                for field, values in field_terms.items():
+                    held = metadata.get(field)
+                    held = held if isinstance(held, list) else [held]
+                    if not any(str(v).lower() in
+                               [str(h).lower() for h in held]
+                               for v in values):
+                        return False
+                return True
+            results = [r for r in results if matches(r)][:k]
+            for rank, result in enumerate(results, start=1):
+                result["rank"] = rank
         self._log(query, len(results))
         return results
 
@@ -691,6 +710,82 @@ class LiveIndex:
         self._rebuild()
         return {"orphan_metadata_removed": len(orphans),
                 "documents": len(self._docs)}
+
+    def save_search(self, name, query):
+        """Bookmark a query under a name; returns the saved pair."""
+        if not name.strip() or not query.strip():
+            raise ValueError("name and query must be non-empty")
+        self._saved_searches[name] = query
+        return {"name": name, "query": query}
+
+    def list_saved_searches(self):
+        return dict(self._saved_searches)
+
+    def run_saved_search(self, name, k=10):
+        if name not in self._saved_searches:
+            raise KeyError(f"no saved search named {name!r}")
+        return self.search_query(self._saved_searches[name], k)
+
+    def delete_saved_search(self, name):
+        if name not in self._saved_searches:
+            raise KeyError(f"no saved search named {name!r}")
+        return self._saved_searches.pop(name)
+
+    def group_results(self, results, field):
+        """Group results by a metadata field, ungrouped last."""
+        groups = {}
+        for result in results:
+            value = self._metadata.get(result["doc_id"], {}).get(field)
+            groups.setdefault(value, []).append(result)
+        return [{"value": value, "results": grouped}
+                for value, grouped in sorted(
+                    groups.items(),
+                    key=lambda item: (item[0] is None, str(item[0])))]
+
+    def export_results_csv(self, results):
+        """Results as CSV text: rank, id, score, document."""
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(["rank", "doc_id", "score", "document"])
+        for result in results:
+            writer.writerow([result.get("rank"), result["doc_id"],
+                             round(result.get("score", 0.0), 4),
+                             result["document"]])
+        return buffer.getvalue()
+
+    def health_report(self):
+        """One-screen index health: sizes, duplicates, zero queries."""
+        stats = self.stats()
+        integrity = self.verify_integrity()
+        return {
+            "documents": len(self._docs),
+            "vocabulary": stats.get("document_vocab"),
+            "duplicate_pairs": len(self.find_duplicates()),
+            "integrity_ok": integrity["ok"],
+            "snapshots": len(self._snapshots),
+            "saved_searches": len(self._saved_searches),
+            "zero_result_queries":
+                self.query_stats()["zero_result_list"],
+        }
+
+    def backup(self, path):
+        """Save compressed with gzip; load_backup restores it."""
+        plain = str(path) + ".plain.json"
+        self.save(plain)
+        with open(plain, "rb") as source, gzip.open(path, "wb") as target:
+            target.write(source.read())
+        os.remove(plain)
+        return path
+
+    @classmethod
+    def load_backup(cls, path):
+        plain = str(path) + ".plain.json"
+        with gzip.open(path, "rb") as source, open(plain, "wb") as target:
+            target.write(source.read())
+        try:
+            return cls.load(plain)
+        finally:
+            os.remove(plain)
 
     def stats(self):
         out = self._index.stats()
