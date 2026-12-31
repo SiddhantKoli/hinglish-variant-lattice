@@ -1048,6 +1048,19 @@ class BM25Index:
         return [{"terms": list(pair), "documents": count}
                 for pair, count in ranked[:limit]]
 
+    def explain_query(self, query):
+        """How a query will be read, before running it."""
+        parsed = parse_query(query)
+        return {
+            "query": query,
+            "parsed": parsed,
+            "lattices": {term: [[v, p] for v, p in variant_lattice(
+                term, self.budget, self.learned, self.source)]
+                for term in parsed["terms"] + parsed["required_terms"]},
+            "stopwords_ignored": [t for t in tokenize(query)
+                                  if t in self.stopwords],
+        }
+
     def make_snippet(self, doc_id, positions=None, window=6):
         """Short excerpt around matched positions, matches highlighted.
 
