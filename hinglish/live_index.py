@@ -65,6 +65,7 @@ class LiveIndex:
         self._next_id = 0
         self._query_log = []     # {"query", "results", "zero_result"}
         self._snapshots = {}     # name -> captured document state
+        self._saved_searches = {}  # name -> query
         self._undo_stack = []    # captured states, oldest first
         self._redo_stack = []
         self._change_log = []    # {"seq", "op", "doc_ids", "detail"}
@@ -707,6 +708,26 @@ class LiveIndex:
         self._rebuild()
         return {"orphan_metadata_removed": len(orphans),
                 "documents": len(self._docs)}
+
+    def save_search(self, name, query):
+        """Bookmark a query under a name; returns the saved pair."""
+        if not name.strip() or not query.strip():
+            raise ValueError("name and query must be non-empty")
+        self._saved_searches[name] = query
+        return {"name": name, "query": query}
+
+    def list_saved_searches(self):
+        return dict(self._saved_searches)
+
+    def run_saved_search(self, name, k=10):
+        if name not in self._saved_searches:
+            raise KeyError(f"no saved search named {name!r}")
+        return self.search_query(self._saved_searches[name], k)
+
+    def delete_saved_search(self, name):
+        if name not in self._saved_searches:
+            raise KeyError(f"no saved search named {name!r}")
+        return self._saved_searches.pop(name)
 
     def stats(self):
         out = self._index.stats()
