@@ -729,6 +729,28 @@ class LiveIndex:
             raise KeyError(f"no saved search named {name!r}")
         return self._saved_searches.pop(name)
 
+    def group_results(self, results, field):
+        """Group results by a metadata field, ungrouped last."""
+        groups = {}
+        for result in results:
+            value = self._metadata.get(result["doc_id"], {}).get(field)
+            groups.setdefault(value, []).append(result)
+        return [{"value": value, "results": grouped}
+                for value, grouped in sorted(
+                    groups.items(),
+                    key=lambda item: (item[0] is None, str(item[0])))]
+
+    def export_results_csv(self, results):
+        """Results as CSV text: rank, id, score, document."""
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(["rank", "doc_id", "score", "document"])
+        for result in results:
+            writer.writerow([result.get("rank"), result["doc_id"],
+                             round(result.get("score", 0.0), 4),
+                             result["document"]])
+        return buffer.getvalue()
+
     def stats(self):
         out = self._index.stats()
         out.update({
