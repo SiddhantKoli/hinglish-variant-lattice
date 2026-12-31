@@ -1061,6 +1061,16 @@ class BM25Index:
                                   if t in self.stopwords],
         }
 
+    def compare_modes(self, query, k=5):
+        """Same query under plain/variant/normalize, side by side."""
+        out = {}
+        for mode in ("plain", "variant", "normalize"):
+            index = BM25Index(self.docs, mode, self.budget, self.gamma,
+                              self.learned, self.source, self.learned_map)
+            out[mode] = [{"doc_id": r["doc_id"], "score": r["score"]}
+                         for r in index.search_explain(query, k)]
+        return out
+
     def make_snippet(self, doc_id, positions=None, window=6):
         """Short excerpt around matched positions, matches highlighted.
 
