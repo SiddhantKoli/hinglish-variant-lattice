@@ -186,7 +186,7 @@ def load_learned(path):
     return learned,dict(learned_map)
 
 class BM25Index:
-    def __init__(self, docs, mode="plain", budget=4, gamma=1.0, learned=None, source="both", learned_map=None):
+    def __init__(self, docs, mode="plain", budget=4, gamma=1.0, learned=None, source="both", learned_map=None, stopwords=None, synonyms=None):
         if mode not in ("plain","variant","normalize"):
             raise ValueError(f"unknown mode: {mode!r}")
         if budget<1: raise ValueError("budget>=1")
@@ -195,6 +195,8 @@ class BM25Index:
             raise ValueError(f"unknown source: {source!r}")
         self.docs=list(docs); self.mode=mode; self.budget=budget; self.gamma=gamma
         self.learned=learned; self.source=source; self.learned_map=learned_map
+        self.stopwords=set(stopwords or [])
+        self.synonyms={k:list(v) for k,v in (synonyms or {}).items()}
         self.doc_tokens=[]; self.df=Counter(); self.postings=defaultdict(dict)
         total=0; self.base_postings=0
         for i,doc in enumerate(docs):
@@ -287,6 +289,8 @@ class BM25Index:
         """
         by_doc=defaultdict(list)
         for word in tokenize(query):
+            if word in self.stopwords:
+                continue
             best={}
             for variant,probability in self._query_terms(word):
                 for doc_id,tf in self.postings.get(variant,{}).items():
