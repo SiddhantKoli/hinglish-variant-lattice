@@ -265,12 +265,22 @@ class BM25Index:
     def _idf(self,term):
         df=self.df.get(term,0); return math.log(1+(self.N-df+0.5)/(df+0.5)) if df else 0.0
     def _query_terms(self, word):
-        """Terms searched for one query word, with variant probabilities."""
+        """Terms searched for one query word, with variant probabilities.
+
+        Synonyms join at 0.8 weight: a document using the synonym
+        still matches, but the exact word the user typed wins ties.
+        """
         if self.mode=="normalize":
-            return [(normalize_token(word,self.learned_map),1.0)]
-        if self.mode=="variant":
-            return variant_lattice(word,self.budget,self.learned,self.source)
-        return [(word,1.0)]
+            terms=[(normalize_token(word,self.learned_map),1.0)]
+        elif self.mode=="variant":
+            terms=variant_lattice(word,self.budget,self.learned,self.source)
+        else:
+            terms=[(word,1.0)]
+        seen={term for term,_p in terms}
+        for synonym in self.synonyms.get(word,[]):
+            if synonym not in seen:
+                terms.append((synonym,0.8)); seen.add(synonym)
+        return terms
     def _term_score(self, term, doc_id, tf, probability):
         """BM25 contribution of one matched variant in one document."""
         idf=self._idf(term)
