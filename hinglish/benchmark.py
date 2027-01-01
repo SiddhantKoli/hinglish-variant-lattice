@@ -4,7 +4,12 @@ Labelled synthetic on purpose: repetitive vocabulary, generated
 documents. It proves the code paths run and gives a rough local
 timing, never a real-corpus latency claim.
 """
+import argparse
+import csv
+import io
+import json
 import random
+import statistics
 import time
 
 from hinglish_search import BM25Index
@@ -17,6 +22,62 @@ def make_docs(count=2000, seed=42):
     rng = random.Random(seed)
     return [" ".join(rng.choice(WORDS) for _ in range(8))
             for _ in range(count)]
+
+
+QUERIES = ["gana acha", "barish chata", "school jana", "nhi aya"]
+
+
+def budget_sweep(docs, budgets=(1, 2, 4, 8), repeats=3):
+    """Index size and search time per variant budget B.
+
+    Synthetic documents, honest label in every row: this measures
+    the trade-off shape, never paper latency.
+    """
+    rows = []
+    for budget in budgets:
+        start = time.perf_counter()
+        index = BM25Index(docs, "variant", budget)
+        build_ms = (time.perf_counter() - start) * 1000
+        times = []
+        for _ in range(repeats):
+            for query in QUERIES:
+                start = time.perf_counter()
+                index.search_explain(query)
+                times.append((time.perf_counter() - start) * 1000)
+        stats = index.stats()
+        rows.append({
+            "budget": budget,
+            "documents": len(docs),
+            "postings": stats["postings"],
+            "blowup": round(stats["blowup"], 3),
+            "build_ms": round(build_ms, 2),
+            "search_ms_median": round(statistics.median(times), 3),
+            "search_ms_p95": round(
+                sorted(times)[int(len(times) * 0.95) - 1], 3),
+            "synthetic": True,
+        })
+    return rows
+
+
+def format_table(rows):
+    lines = ["budget  postings  blowup  build_ms  search_ms_median  p95",
+             "------  --------  ------  --------  ----------------  ---"]
+    for row in rows:
+        lines.append(
+            f"{row['budget']:<6}  {row['postings']:<8}  "
+            f"{row['blowup']:<6}  {row['build_ms']:<8}  "
+            f"{row['search_ms_median']:<16}  {row['search_ms_p95']}")
+    lines.append("(synthetic documents; trade-off shape only, "
+                 "not paper latency)")
+    return "\n".join(lines)
+
+
+def rows_to_csv(rows):
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=list(rows[0]))
+    writer.writeheader()
+    writer.writerows(rows)
+    return buffer.getvalue()
 
 
 def main():
