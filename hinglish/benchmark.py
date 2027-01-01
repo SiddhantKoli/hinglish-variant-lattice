@@ -59,6 +59,26 @@ def budget_sweep(docs, budgets=(1, 2, 4, 8), repeats=3):
     return rows
 
 
+def mode_sweep(docs, modes=("plain", "variant", "normalize")):
+    """Same synthetic corpus, three ranking modes, size and speed."""
+    rows = []
+    for mode in modes:
+        start = time.perf_counter()
+        index = BM25Index(docs, mode, 4)
+        build_ms = (time.perf_counter() - start) * 1000
+        start = time.perf_counter()
+        for query in QUERIES:
+            index.search_explain(query)
+        search_ms = (time.perf_counter() - start) * 1000 / len(QUERIES)
+        stats = index.stats()
+        rows.append({"mode": mode, "postings": stats["postings"],
+                     "blowup": round(stats["blowup"], 3),
+                     "build_ms": round(build_ms, 2),
+                     "search_ms_mean": round(search_ms, 3),
+                     "synthetic": True})
+    return rows
+
+
 def format_table(rows):
     lines = ["budget  postings  blowup  build_ms  search_ms_median  p95",
              "------  --------  ------  --------  ----------------  ---"]
