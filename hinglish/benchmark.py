@@ -104,11 +104,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--budgets", action="store_true",
                         help="sweep variant budgets B=1,2,4,8")
+    parser.add_argument("--modes", action="store_true",
+                        help="compare plain/variant/normalize modes")
     parser.add_argument("--docs", type=int, default=2000)
     parser.add_argument("--save", metavar="PATH",
                         help="save sweep rows as JSON or CSV by suffix")
     args = parser.parse_args()
     docs = make_docs(args.docs)
+    if args.modes:
+        for row in mode_sweep(docs):
+            print(row)
+        return
     if args.budgets:
         rows = budget_sweep(docs)
         print(format_table(rows))
