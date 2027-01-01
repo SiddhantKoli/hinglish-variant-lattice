@@ -81,7 +81,24 @@ def rows_to_csv(rows):
 
 
 def main():
-    docs = make_docs()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--budgets", action="store_true",
+                        help="sweep variant budgets B=1,2,4,8")
+    parser.add_argument("--docs", type=int, default=2000)
+    parser.add_argument("--save", metavar="PATH",
+                        help="save sweep rows as JSON or CSV by suffix")
+    args = parser.parse_args()
+    docs = make_docs(args.docs)
+    if args.budgets:
+        rows = budget_sweep(docs)
+        print(format_table(rows))
+        if args.save:
+            text = rows_to_csv(rows) if args.save.endswith(".csv") \
+                else json.dumps(rows, indent=2)
+            with open(args.save, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            print(f"saved {len(rows)} rows to {args.save}")
+        return
     start = time.perf_counter()
     index = BM25Index(docs, "variant", 4)
     build = time.perf_counter() - start
