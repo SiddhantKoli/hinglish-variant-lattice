@@ -368,3 +368,13 @@ Search tools (2026-12-31):
     python3 explain_demo.py --query gana --explain-query --compare-modes
     python3 explain_demo.py --live --query gana --health
     python3 evaluate_queries.py
+
+Benchmark mode (1 January 2027):
+
+    python3 benchmark.py --budgets --docs 2000 --save sweep.csv
+    python3 benchmark.py --modes
+
+Budget sweep measures index size and search time at B=1, 2, 4, 8
+side by side; mode sweep compares plain/variant/normalize. Every
+row is labelled synthetic: trade-off shape only, never paper
+latency, and ranking/paper numbers are untouched.
